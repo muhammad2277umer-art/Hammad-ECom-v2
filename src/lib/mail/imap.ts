@@ -25,7 +25,7 @@ function imapClient(mailbox: Mailbox) {
   });
 }
 
-function smtpTransport(mailbox: Mailbox) {
+export function smtpTransport(mailbox: Mailbox) {
   if (!mailbox.smtpHost) throw new Error("SMTP host is missing");
   const port = mailbox.smtpPort ?? 465;
   return nodemailer.createTransport({

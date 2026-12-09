@@ -98,7 +98,7 @@ export function ExtLink({ href }: { href?: string | null }) {
 
 export function Stat({ label, value, href, tone = "text-slate-900" }: {
   label: string;
-  value: number;
+  value: number | string;
   href?: string;
   tone?: string;
 }) {
