@@ -1,18 +1,19 @@
 import type { Metadata } from "next";
-import { Geist } from "next/font/google";
+import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
-const geist = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
+const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin"], weight: ["600", "700", "800"] });
 
 export const metadata: Metadata = {
-  title: "Brand Hunting CRM",
-  description: "Track hunted vendors, client outreach and worker mailboxes",
+  title: "Seller Edge Agency",
+  description: "Brand hunting and outreach for AKZamZam and SM Kareem Merchant LLC",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${geist.variable} min-h-screen bg-slate-50 font-sans text-slate-900 antialiased`}>{children}</body>
+      <body className={`${inter.variable} ${jakarta.variable} az-body min-h-screen font-sans text-slate-900 antialiased`}>{children}</body>
     </html>
   );
 }
