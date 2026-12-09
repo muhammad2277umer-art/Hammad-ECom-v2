@@ -8,6 +8,7 @@ const links = [
   { href: "/vendors", label: "Vendors" },
   { href: "/products", label: "Products" },
   { href: "/outreach", label: "Outreach" },
+  { href: "/data-health", label: "Data health" },
   { href: "/clients", label: "Clients" },
   { href: "/categories", label: "Categories" },
 ];

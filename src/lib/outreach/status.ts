@@ -31,7 +31,7 @@ export const stopsFollowUps = (s: OutreachStatus) => isFinal(s) || ["REPLIED", "
 
 // Higher is further along. A brand only moves forward, so a later question
 // never hides that it already said it is interested.
-const RANK: Record<OutreachStatus, number> = {
+export const RANK: Record<OutreachStatus, number> = {
   NOT_CONTACTED: 0,
   CONTACTED: 1,
   NO_REPLY: 1,
