@@ -1,5 +1,6 @@
 "use server";
 
+import type { Confidence, OutreachStatus } from "@prisma/client";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { isAiConfigured } from "@/lib/ai/deepseek";
@@ -11,6 +12,7 @@ import { notifyTeam } from "@/lib/outreach/notify";
 import { CannotQueueEmail, queueFirstEmail } from "@/lib/outreach/queue";
 import { emergencyPause } from "@/lib/outreach/pause";
 import { MAX_FOLLOW_UPS, loadProfile, loadSending, saveProfile, saveSending } from "@/lib/outreach/settings";
+import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { markDoNotContact, suppress } from "@/lib/outreach/vendor";
 
 function entityOf(form: FormData): Entity {
@@ -194,4 +196,68 @@ export async function requestDrafts(form: FormData) {
       revalidatePath("/outreach", "layout");
     });
   }, "New drafts are being written. Refresh in a minute or two.");
+}
+
+// ---- Vendor outreach details ----
+
+const TIERS = ["HOT", "MID", "LOW"] as const;
+
+export async function saveVendorOutreach(form: FormData) {
+  const id = str(form, "id")!;
+  return runAction(back(form, `/vendors/${id}?tab=outreach`), async () => {
+    const tierRaw = str(form, "tier");
+    const tier = TIERS.find((t) => t === tierRaw) ?? null;
+    const entity = entityForTier(tier);
+    const client = entity ? await db.client.findUnique({ where: { entityKey: entity } }) : null;
+    const status = str(form, "outreachStatus") as OutreachStatus | null;
+    await db.vendor.update({
+      where: { id },
+      data: {
+        tier,
+        country: str(form, "country"),
+        businessType: str(form, "businessType"),
+        personalNote: str(form, "personalNote"),
+        aboutText: str(form, "aboutText"),
+        ...(status && status in OUTREACH_STATUS_LABELS ? { outreachStatus: status } : {}),
+        // The tier decides which company emails the brand.
+        ...(client ? { clientId: client.id } : {}),
+        lastEditedAt: new Date(),
+      },
+    });
+    revalidatePath(`/vendors/${id}`);
+  }, "Saved");
+}
+
+export async function addVendorContact(form: FormData) {
+  const vendorId = str(form, "vendorId")!;
+  return runAction(back(form, `/vendors/${vendorId}?tab=outreach`), async () => {
+    const type = str(form, "type") === "PHONE" ? "PHONE" : "EMAIL";
+    let value = str(form, "value");
+    if (!value) throw new Error("Enter an email or phone number.");
+    if (type === "EMAIL") {
+      value = value.toLowerCase().replace(/^mailto:/, "");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) throw new Error("That is not a valid email address.");
+    }
+    const confidence = (["HIGH", "MEDIUM", "LOW", "UNVERIFIED"].find((c) => c === str(form, "confidence")) ?? "HIGH") as Confidence;
+    await db.vendorContact.upsert({
+      where: { vendorId_type_value: { vendorId, type, value } },
+      update: { confidence },
+      create: { vendorId, type, value, source: "MANUAL", confidence },
+    });
+    const v = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
+    const list = type === "EMAIL" ? v.emails : v.phones;
+    if (!list.includes(value)) await db.vendor.update({ where: { id: vendorId }, data: type === "EMAIL" ? { emails: [...v.emails, value] } : { phones: [...v.phones, value] } });
+    revalidatePath(`/vendors/${vendorId}`);
+  }, "Contact added");
+}
+
+export async function deleteVendorContact(form: FormData) {
+  const id = str(form, "id")!;
+  const c = await db.vendorContact.findUniqueOrThrow({ where: { id } });
+  return runAction(back(form, `/vendors/${c.vendorId}?tab=outreach`), async () => {
+    await db.vendorContact.delete({ where: { id } });
+    const v = await db.vendor.findUniqueOrThrow({ where: { id: c.vendorId } });
+    await db.vendor.update({ where: { id: v.id }, data: { emails: v.emails.filter((e) => e !== c.value), phones: v.phones.filter((p) => p !== c.value) } });
+    revalidatePath(`/vendors/${c.vendorId}`);
+  }, "Contact removed");
 }
