@@ -13,14 +13,18 @@ import { isFollowUpDue } from "@/lib/workflow";
 import { MessageList } from "@/components/messages";
 import { ProductForm } from "@/components/product-form";
 import { VendorForm } from "@/components/vendor-form";
+import { OutreachStatusBadge, VendorOutreach } from "@/components/vendor-outreach";
 import {
   Card, ExtLink, Field, Flash, PageHeader, StatusBadge, btnDanger, btnPrimary, btnSecondary, btnSuccess,
   fmtDateTime, input, money, numFmt, one, type SearchParams,
 } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
+// "Write AI drafts" keeps working after the page answers; hot brands can take a few minutes.
+export const maxDuration = 300;
 
 const TABS = [
+  { key: "outreach", label: "Outreach" },
   { key: "products", label: "Products" },
   { key: "contact", label: "Contact" },
   { key: "lead", label: "Lead Status" },
@@ -114,7 +118,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
   return (
     <div>
       <PageHeader
-        title={<span className="flex flex-wrap items-center gap-3">{vendor.name} <StatusBadge status={vendor.status} /></span>}
+        title={<span className="flex flex-wrap items-center gap-3">{vendor.name} <StatusBadge status={vendor.status} /> <OutreachStatusBadge status={vendor.outreachStatus} /></span>}
         subtitle={
           <>
             <Link href={`/vendors?type=${vendor.type}`} className="hover:underline">{VENDOR_LABELS[vendor.type]}</Link>
@@ -444,6 +448,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
       )}
 
       {tab === "details" && <EditDetails vendorId={vendor.id} />}
+      {tab === "outreach" && <VendorOutreach vendorId={vendor.id} />}
     </div>
   );
 }

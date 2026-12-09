@@ -96,16 +96,18 @@ export function ExtLink({ href }: { href?: string | null }) {
   );
 }
 
-export function Stat({ label, value, href, tone = "text-slate-900" }: {
+export function Stat({ label, value, href, tone = "text-slate-900", hint }: {
   label: string;
-  value: number;
+  value: number | string;
   href?: string;
   tone?: string;
+  hint?: React.ReactNode;
 }) {
   const inner = (
-    <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300">
+    <div className="h-full rounded-lg border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-300">
       <div className="text-xs font-medium text-slate-500">{label}</div>
       <div className={`mt-1 text-2xl font-semibold ${tone}`}>{value}</div>
+      {hint && <div className="mt-1 text-xs text-slate-500">{hint}</div>}
     </div>
   );
   return href ? <Link href={href}>{inner}</Link> : inner;
