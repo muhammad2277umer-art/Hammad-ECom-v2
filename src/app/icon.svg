@@ -1,0 +1,12 @@
+<svg viewBox="0 0 44 44" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+        <linearGradient id="az-mark" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#A9B6FF" />
+            <stop offset="0.45" stop-color="#5B6CF0" />
+            <stop offset="1" stop-color="#2E3A9E" />
+        </linearGradient>
+    </defs>
+    <path d="M22 1.5 40 11.75v20.5L22 42.5 4 32.25v-20.5L22 1.5Z" fill="url(#az-mark)" />
+    <path d="M22 1.5 40 11.75 22 22 4 11.75 22 1.5Z" fill="#FFFFFF" fill-opacity="0.16" />
+    <path d="M20.5 13H13.2L11 15.6v3.8L13.2 22h5.1l2.2 2.6v3.8L18.3 31H11M33 13h-8.5v18H33M24.5 22H31" fill="none" stroke="#FFFFFF" stroke-width="3.4" stroke-linejoin="bevel" />
+</svg>

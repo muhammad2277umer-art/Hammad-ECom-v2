@@ -5,6 +5,7 @@ import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } f
 import { followUpDueWhere } from "@/lib/workflow";
 import { MessageList } from "@/components/messages";
 import { OutreachDashboard } from "@/components/outreach-dashboard";
+import { WelcomeBanner } from "@/components/welcome-banner";
 import { Card, Flash, PageHeader, Stat, StatusBadge, btnPrimary, btnSecondary, fmtDate, one, type SearchParams } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
 
   return (
     <div>
+      <WelcomeBanner />
       <PageHeader
         title="Dashboard"
         subtitle={`${total} hunted vendors across ${clientCount} clients`}
