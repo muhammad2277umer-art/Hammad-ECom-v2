@@ -2,12 +2,15 @@ import type { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { vendorsPdf, vendorsXlsx } from "@/lib/vendors/export";
 import { filterLabels, vendorFilters } from "@/lib/vendors/filters";
+import { currentUser, isLead } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 // GET /api/vendors/export?format=xlsx|pdf plus the Vendors list's own filters.
 export async function GET(req: NextRequest) {
+  const viewer = await currentUser();
+  if (!isLead(viewer)) return new Response("Exports are for admins and managers.", { status: 403 });
   const sp = req.nextUrl.searchParams;
   const f = vendorFilters(sp);
   const stamp = new Date().toISOString().slice(0, 10);

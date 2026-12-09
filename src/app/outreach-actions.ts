@@ -1,6 +1,7 @@
 "use server";
 
 import type { Confidence, OutreachStatus } from "@prisma/client";
+import { requireRole } from "@/lib/session";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { isAiConfigured } from "@/lib/ai/deepseek";
@@ -29,6 +30,7 @@ const num = (form: FormData, key: string, fallback: number) => {
 
 export async function saveSendingSettings(form: FormData) {
   return runAction(back(form, "/outreach/sending"), async () => {
+    await requireRole("ADMIN");
     const entity = entityOf(form);
     const s = await loadSending(entity);
     const enabled = form.get("enabled") === "on";
@@ -83,6 +85,7 @@ export async function saveSendingSettings(form: FormData) {
 
 export async function pauseAllSending(form: FormData) {
   return runAction(back(form, "/outreach"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     await emergencyPause(str(form, "reason") ?? "Paused by hand.");
     revalidatePath("/outreach", "layout");
   }, "All sending is paused");
@@ -90,6 +93,7 @@ export async function pauseAllSending(form: FormData) {
 
 export async function cancelOutreachMessage(form: FormData) {
   return runAction(back(form, "/outreach"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     await db.outreachMessage.updateMany({ where: { id: str(form, "id")!, status: "QUEUED" }, data: { status: "CANCELLED", failureReason: "Cancelled by hand" } });
     revalidatePath("/outreach", "layout");
   }, "Email cancelled");
@@ -97,6 +101,7 @@ export async function cancelOutreachMessage(form: FormData) {
 
 export async function addSuppression(form: FormData) {
   return runAction(back(form, "/outreach/do-not-contact"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     const email = str(form, "email");
     if (!email || !email.includes("@")) throw new Error("Enter an email address.");
     await suppress(email, "DO_NOT_CONTACT", null, str(form, "note"));
@@ -106,6 +111,7 @@ export async function addSuppression(form: FormData) {
 
 export async function removeSuppression(form: FormData) {
   return runAction(back(form, "/outreach/do-not-contact"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     await db.suppression.delete({ where: { id: str(form, "id")! } });
     revalidatePath("/outreach", "layout");
   }, "Removed from Do Not Contact");
@@ -121,7 +127,8 @@ export async function vendorDoNotContact(form: FormData) {
 
 export async function markReplyHandled(form: FormData) {
   return runAction(back(form, "/outreach/replies"), async () => {
-    await db.outreachReply.update({ where: { id: str(form, "id")! }, data: { handledAt: new Date() } });
+    const viewer = await requireRole();
+    await db.outreachReply.update({ where: { id: str(form, "id")! }, data: { handledAt: new Date(), handledById: viewer.id } });
     revalidatePath("/outreach", "layout");
   }, "Marked as answered");
 }
@@ -131,6 +138,7 @@ export async function markReplyHandled(form: FormData) {
 export async function approveDraft(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, "/outreach/drafts"), async () => {
+    const viewer = await requireRole();
     const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
     if (!draft) throw new Error("This draft was already reviewed.");
     const brandEntity = entityForTier(draft.vendor.tier);
@@ -148,7 +156,7 @@ export async function approveDraft(form: FormData) {
       }),
       db.outreachDraft.update({
         where: { id },
-        data: { status: "APPROVED", reviewedAt: new Date(), subject: subject ?? draft.subject, body: body ?? draft.body, editedAt: edited ? new Date() : draft.editedAt },
+        data: { status: "APPROVED", reviewedAt: new Date(), reviewedById: viewer.id, subject: subject ?? draft.subject, body: body ?? draft.body, editedAt: edited ? new Date() : draft.editedAt },
       }),
     ]);
     revalidatePath("/outreach", "layout");
@@ -206,6 +214,7 @@ const TIERS = ["HOT", "MID", "LOW"] as const;
 export async function saveVendorOutreach(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, `/vendors/${id}?tab=outreach`), async () => {
+    const viewer = await requireRole();
     const tierRaw = str(form, "tier");
     const tier = TIERS.find((t) => t === tierRaw) ?? null;
     const entity = entityForTier(tier);
@@ -223,6 +232,7 @@ export async function saveVendorOutreach(form: FormData) {
         // The tier decides which company emails the brand.
         ...(client ? { clientId: client.id } : {}),
         lastEditedAt: new Date(),
+        lastEditedById: viewer.id,
       },
     });
     revalidatePath(`/vendors/${id}`);

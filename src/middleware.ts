@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { AUTH_COOKIE, authToken } from "@/lib/auth";
+import { AUTH_COOKIE, authEnabled, verifySession } from "@/lib/auth";
 
 export async function middleware(req: NextRequest) {
-  if (!process.env.APP_PASSWORD) return NextResponse.next();
+  if (!authEnabled()) return NextResponse.next();
   const { pathname } = req.nextUrl;
   // Public: sign-in, cron calls and the links inside outreach emails.
   if (["/login", "/api/cron", "/unsubscribe/", "/t/o/", "/t/c/"].some((p) => pathname.startsWith(p))) return NextResponse.next();
-  if (req.cookies.get(AUTH_COOKIE)?.value === (await authToken())) return NextResponse.next();
+  // The signature is checked here; whether the account is still active is checked on each page.
+  if (await verifySession(req.cookies.get(AUTH_COOKIE)?.value)) return NextResponse.next();
   const url = req.nextUrl.clone();
   url.pathname = "/login";
   url.search = pathname === "/" ? "" : `?next=${encodeURIComponent(pathname)}`;

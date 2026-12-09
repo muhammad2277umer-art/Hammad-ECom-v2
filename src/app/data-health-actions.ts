@@ -10,12 +10,14 @@ import { runAction, str } from "@/lib/form";
 import { countryFromDomain, countryLabel } from "@/lib/outreach/countries";
 import { markDoNotContact } from "@/lib/outreach/vendor";
 import { mergeVendors } from "@/lib/vendors/merge-duplicates";
+import { requireRole } from "@/lib/session";
 
 const HERE = "/data-health";
 
 function done<T>(fn: (form: FormData) => Promise<T>) {
   return async (form: FormData) =>
     runAction(HERE, async () => {
+      await requireRole("ADMIN", "MANAGER");
       const msg = await fn(form);
       const item = str(form, "item");
       if (item) await markChecked(item);
@@ -124,6 +126,7 @@ export const dhAddAbout = done(async (form) => {
 
 export const dhSearchAgain = async (form: FormData) =>
   runAction(HERE, async () => {
+    await requireRole("ADMIN", "MANAGER");
     const v = await db.vendor.findUniqueOrThrow({ where: { id: str(form, "vendorId")! } });
     if (!mainWebsite(v.websites)) throw new Error(`${v.name} has no website to search. Add it on the vendor page first.`);
     await queueEnrichment([v.id]);

@@ -5,6 +5,7 @@ import { OutreachStatusBadge } from "@/components/vendor-outreach";
 import { countryLabel } from "@/lib/outreach/countries";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { ENRICHMENT_LABELS, TIER_LABELS, vendorFilters } from "@/lib/vendors/filters";
+import { currentUser, isLead } from "@/lib/session";
 import { db } from "@/lib/db";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
 import { isFollowUpDue } from "@/lib/workflow";
@@ -39,6 +40,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
     db.vendor.groupBy({ by: ["country"], where: { country: { not: null } }, _count: true }),
   ]);
   const pages = Math.max(1, Math.ceil(matching / PAGE_SIZE));
+  const lead = isLead(await currentUser());
   const drafts = await db.emailMessage.groupBy({
     by: ["vendorId", "kind"],
     where: { folder: "DRAFT", vendorId: { in: vendors.map((v) => v.id) } },
@@ -66,21 +68,25 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
         subtitle={`${matching.toLocaleString("en-US")} ${VENDOR_PLURAL[type].toLowerCase()}${f.active ? " match your filters" : ""}`}
         actions={
           <>
-            {notSearched > 0 && (
+            {lead && notSearched > 0 && (
               <form action={findContactsForNew}>
                 <input type="hidden" name="returnTo" value={returnTo} />
                 <button className={btnSecondary}>Find contacts for {notSearched} new</button>
               </form>
             )}
-            {readyNoDrafts > 0 && (
+            {lead && readyNoDrafts > 0 && (
               <form action={writeDraftsForReady}>
                 <input type="hidden" name="returnTo" value={returnTo} />
                 <button className={btnSecondary}>Write AI drafts for {readyNoDrafts} ready</button>
               </form>
             )}
-            <Link href="/vendors/import" className={btnSecondary}>Import</Link>
-            <a href={`/api/vendors/export?format=xlsx&${exportQuery}`} className={btnSecondary}>Export Excel</a>
-            <a href={`/api/vendors/export?format=pdf&${exportQuery}`} className={btnSecondary}>Export PDF</a>
+            {lead && (
+              <>
+                <Link href="/vendors/import" className={btnSecondary}>Import</Link>
+                <a href={`/api/vendors/export?format=xlsx&${exportQuery}`} className={btnSecondary}>Export Excel</a>
+                <a href={`/api/vendors/export?format=pdf&${exportQuery}`} className={btnSecondary}>Export PDF</a>
+              </>
+            )}
             <Link href={`/vendors/new?type=${type}`} className={btnPrimary}>Add {VENDOR_LABELS[type].toLowerCase()}</Link>
           </>
         }

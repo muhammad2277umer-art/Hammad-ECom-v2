@@ -1,4 +1,5 @@
 import { saveSendingSettings } from "@/app/outreach-actions";
+import { requirePageRole } from "@/lib/session";
 import { OutreachNav } from "@/components/outreach-tabs";
 import { Card, Field, Flash, PageHeader, btnPrimary, input, one, type SearchParams } from "@/components/ui";
 import { ENTITY_LABELS, isEntity, type Entity } from "@/lib/outreach/entities";
@@ -7,6 +8,7 @@ import { MAX_FOLLOW_UPS, isPaused, loadProfile, loadSending } from "@/lib/outrea
 export const dynamic = "force-dynamic";
 
 export default async function SendingPage({ searchParams }: { searchParams: SearchParams }) {
+  await requirePageRole("ADMIN");
   const sp = await searchParams;
   const e = one(sp.e);
   const entity: Entity = isEntity(e) ? e : "akzamzam";

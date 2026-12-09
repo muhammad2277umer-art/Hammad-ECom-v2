@@ -7,6 +7,7 @@ import { Card, Flash, PageHeader, btnSecondary, input, one, type SearchParams } 
 import { checks, type Check, type Item } from "@/lib/data-health";
 import { db } from "@/lib/db";
 import { countryLabel } from "@/lib/outreach/countries";
+import { requirePageRole } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -107,6 +108,7 @@ async function Actions({ check, it, names }: { check: Check["key"]; it: Item; na
 }
 
 export default async function DataHealthPage({ searchParams }: { searchParams: SearchParams }) {
+  await requirePageRole("ADMIN", "MANAGER");
   const sp = await searchParams;
   const all = await checks();
   const open = all.reduce((n, c) => n + c.items.length, 0);

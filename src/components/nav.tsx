@@ -3,21 +3,22 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const links = [
+const links: { href: string; label: string; roles?: string[] }[] = [
   { href: "/", label: "Dashboard" },
   { href: "/vendors", label: "Vendors" },
   { href: "/products", label: "Products" },
   { href: "/outreach", label: "Outreach" },
-  { href: "/data-health", label: "Data health" },
+  { href: "/data-health", label: "Data health", roles: ["ADMIN", "MANAGER"] },
   { href: "/clients", label: "Clients" },
   { href: "/categories", label: "Categories" },
+  { href: "/users", label: "Team", roles: ["ADMIN"] },
 ];
 
-export function Nav() {
+export function Nav({ role }: { role: string }) {
   const path = usePathname();
   return (
     <nav className="flex gap-1 overflow-x-auto md:flex-col">
-      {links.map((l) => {
+      {links.filter((l) => !l.roles || l.roles.includes(role)).map((l) => {
         const active = l.href === "/" ? path === "/" : path.startsWith(l.href);
         return (
           <Link

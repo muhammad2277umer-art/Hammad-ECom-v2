@@ -8,12 +8,14 @@ import { queueEnrichment } from "@/lib/enrichment/enricher";
 import { back, runAction, str } from "@/lib/form";
 import { COLUMNS, importRows } from "@/lib/vendors/importer";
 import { readSheet } from "@/lib/vendors/sheet";
+import { requireRole } from "@/lib/session";
 
 const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 
 // Imports the client's brand sheet (.xlsx or .csv) and reports what happened.
 export async function importVendors(form: FormData) {
   return runAction(back(form, "/vendors/import"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     const file = form.get("file");
     if (!(file instanceof File) || file.size === 0) throw new Error("Choose the Excel sheet (.xlsx) or a CSV file first.");
     const rows = await readSheet(file);
@@ -35,6 +37,7 @@ export async function importVendors(form: FormData) {
 // Queues the website and contact search for every vendor never searched.
 export async function findContactsForNew(form: FormData) {
   return runAction(back(form, "/vendors"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     const ids = (await db.vendor.findMany({ where: { enrichmentStatus: "PENDING", enrichmentNote: null }, select: { id: true } })).map((v) => v.id);
     await queueEnrichment(ids);
     revalidatePath("/vendors");
@@ -45,6 +48,7 @@ export async function findContactsForNew(form: FormData) {
 // Queues AI drafts for every vendor ready for a first email that has none yet.
 export async function writeDraftsForReady(form: FormData) {
   return runAction(back(form, "/vendors"), async () => {
+    await requireRole("ADMIN", "MANAGER");
     if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
     const ids = (await db.vendor.findMany({ where: readyWithoutDrafts, select: { id: true } })).map((v) => v.id);
     const waiting = await queueDrafts(ids);

@@ -6,7 +6,8 @@ import { mainWebsite, syncContactsWithForm } from "@/lib/enrichment/sync";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActivityType, LeadStatus, Marketplace, MailProvider, VendorType } from "@prisma/client";
-import { AUTH_COOKIE, authToken } from "@/lib/auth";
+import bcrypt from "bcryptjs";
+import { AUTH_COOKIE, SESSION_DAYS, sessionToken } from "@/lib/auth";
 import {
   BSR_DAYS, DOMINANT_SELLER_DAYS, PRICE_DAYS, PURCHASE_UNITS, STOCK_RATE_DAYS,
 } from "@/lib/constants";
@@ -14,6 +15,7 @@ import { encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { adapterFor } from "@/lib/mail";
 import * as wf from "@/lib/workflow";
+import { currentUser } from "@/lib/session";
 
 function str(form: FormData, key: string) {
   const v = form.get(key);
@@ -55,19 +57,31 @@ function back(form: FormData, fallback: string) {
 
 // ---- auth ----
 
+// Email and password; the shared team password works only until the first account exists.
 export async function login(form: FormData) {
   const next = str(form, "next") ?? "/";
-  if (str(form, "password") !== process.env.APP_PASSWORD) {
-    redirect(`/login?error=${encodeURIComponent("Wrong password")}&next=${encodeURIComponent(next)}`);
+  const email = str(form, "email")?.toLowerCase() ?? null;
+  const password = str(form, "password") ?? "";
+  const fail = (msg: string) => redirect(`/login?error=${encodeURIComponent(msg)}&next=${encodeURIComponent(next)}`);
+  let userId: string | null = null;
+  if (email) {
+    const u = await db.user.findUnique({ where: { email } });
+    // Laravel's "$2y$" hashes are the same bcrypt and carry over unchanged.
+    if (!u || !u.isActive || !(await bcrypt.compare(password, u.passwordHash))) fail("Wrong email or password");
+    userId = u!.id;
+  } else {
+    if ((await db.user.count({ where: { isActive: true } })) > 0) fail("Sign in with your email and password");
+    if (!process.env.APP_PASSWORD || password !== process.env.APP_PASSWORD) fail("Wrong password");
+    userId = "team";
   }
-  (await cookies()).set(AUTH_COOKIE, await authToken(), {
+  (await cookies()).set(AUTH_COOKIE, await sessionToken(userId!), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
-    maxAge: 60 * 60 * 24 * 30,
+    maxAge: 60 * 60 * 24 * SESSION_DAYS,
     path: "/",
   });
-  redirect(next.startsWith("/") ? next : "/");
+  redirect(next.startsWith("/") && !next.startsWith("//") ? next : "/");
 }
 
 export async function logout() {
@@ -201,16 +215,18 @@ export async function saveVendor(form: FormData) {
       const mb = await db.mailbox.findUnique({ where: { id: data.mailboxId } });
       if (!mb || mb.clientId !== data.clientId) data.mailboxId = null;
     }
+    const viewer = await currentUser();
+    const edited = { lastEditedAt: new Date(), lastEditedById: viewer?.id ?? null };
     if (id) {
       const before = await db.vendor.findUniqueOrThrow({ where: { id }, select: { websites: true, country: true } });
-      await db.vendor.update({ where: { id }, data });
+      await db.vendor.update({ where: { id }, data: { ...data, ...edited } });
       await syncContactsWithForm(id, data.emails, data.phones, before.country);
       // A new website is searched again for contacts.
       if (mainWebsite(data.websites) && mainWebsite(data.websites) !== mainWebsite(before.websites)) await queueEnrichment([id]);
       await wf.changeStatus(id, status, "Changed by hand");
     } else {
       // New vendors get the website and contact search on the next cron run.
-      savedId = (await db.vendor.create({ data: { ...data, status, enrichmentStatus: "QUEUED" } })).id;
+      savedId = (await db.vendor.create({ data: { ...data, ...edited, status, enrichmentStatus: "QUEUED" } })).id;
     }
   } catch (err) {
     redirect(withParam(returnTo, "error", err instanceof Error ? err.message : String(err)));

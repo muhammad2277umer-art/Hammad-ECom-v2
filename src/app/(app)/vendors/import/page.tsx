@@ -3,12 +3,14 @@ import { importVendors } from "@/app/vendor-actions";
 import { Card, Field, Flash, PageHeader, btnPrimary, btnSecondary, input, one, type SearchParams } from "@/components/ui";
 import { COUNTRIES } from "@/lib/outreach/countries";
 import { COLUMNS } from "@/lib/vendors/importer";
+import { requirePageRole } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 // A sheet of a few thousand brands takes a minute or two.
 export const maxDuration = 300;
 
 export default async function ImportVendorsPage({ searchParams }: { searchParams: SearchParams }) {
+  await requirePageRole("ADMIN", "MANAGER");
   const sp = await searchParams;
   return (
     <div className="max-w-3xl">
