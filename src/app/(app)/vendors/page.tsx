@@ -1,6 +1,10 @@
 import Link from "next/link";
-import type { LeadStatus, Prisma, VendorType } from "@prisma/client";
 import { writeDraft, writeFollowUp } from "@/app/actions";
+import { findContactsForNew, writeDraftsForReady } from "@/app/vendor-actions";
+import { OutreachStatusBadge } from "@/components/vendor-outreach";
+import { countryLabel } from "@/lib/outreach/countries";
+import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
+import { ENRICHMENT_LABELS, TIER_LABELS, vendorFilters } from "@/lib/vendors/filters";
 import { db } from "@/lib/db";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
 import { isFollowUpDue } from "@/lib/workflow";
@@ -8,40 +12,33 @@ import { Flash, PageHeader, StatusBadge, btnPrimary, btnSecondary, fmtDate, inpu
 
 export const dynamic = "force-dynamic";
 
+const PAGE_SIZE = 50;
+
 export default async function VendorsPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
-  const type = (VENDOR_TYPES.find((t) => t === one(sp.type)) ?? "BRAND") as VendorType;
-  const q = one(sp.q);
-  const status = one(sp.status) as LeadStatus | undefined;
-  const clientId = one(sp.clientId);
-  const categoryId = one(sp.categoryId);
-  const onlyDrafts = one(sp.drafts) === "1";
-
-  const where: Prisma.VendorWhereInput = {
-    type,
-    ...(q && {
-      OR: [
-        { name: { contains: q, mode: "insensitive" } },
-        { emails: { has: q.toLowerCase() } },
-        { products: { some: { asin: { equals: q.toUpperCase() } } } },
-      ],
-    }),
-    ...(status && STATUSES.includes(status) && { status }),
-    ...(clientId && { clientId: clientId === "none" ? null : clientId }),
-    ...(categoryId && { categoryId }),
-    ...(onlyDrafts && { emailMessages: { some: { folder: "DRAFT" } } }),
-  };
+  const f = vendorFilters(sp);
+  const { type, q, status, clientId, categoryId, drafts: onlyDrafts, where } = f;
+  const pageNo = Math.max(1, Number(one(sp.page)) || 1);
 
   const [vendors, typeCounts, clients, categories] = await Promise.all([
     db.vendor.findMany({
       where,
       include: { client: true, category: true, _count: { select: { products: true } } },
       orderBy: { createdAt: "desc" },
+      skip: (pageNo - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
     }),
     db.vendor.groupBy({ by: ["type"], _count: true }),
     db.client.findMany({ orderBy: { name: "asc" } }),
     db.category.findMany({ orderBy: { name: "asc" } }),
   ]);
+  const [matching, notSearched, readyNoDrafts, countries] = await Promise.all([
+    db.vendor.count({ where }),
+    db.vendor.count({ where: { enrichmentStatus: "PENDING", enrichmentNote: null } }),
+    db.vendor.count({ where: { tier: { not: null }, enrichmentStatus: "READY", outreachStatus: "NOT_CONTACTED", drafts: { none: {} } } }),
+    db.vendor.groupBy({ by: ["country"], where: { country: { not: null } }, _count: true }),
+  ]);
+  const pages = Math.max(1, Math.ceil(matching / PAGE_SIZE));
   const drafts = await db.emailMessage.groupBy({
     by: ["vendorId", "kind"],
     where: { folder: "DRAFT", vendorId: { in: vendors.map((v) => v.id) } },
@@ -54,13 +51,39 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
   );
   query.set("type", type);
   const returnTo = `/vendors?${query}`;
+  const exportQuery = new URLSearchParams(query);
+  exportQuery.delete("page");
+  const pageHref = (n: number) => {
+    const qp = new URLSearchParams(query);
+    qp.set("page", String(n));
+    return `/vendors?${qp}`;
+  };
 
   return (
     <div>
       <PageHeader
         title="Vendors"
-        subtitle={`${vendors.length} ${VENDOR_PLURAL[type].toLowerCase()}${q || status || clientId || categoryId || onlyDrafts ? " match your filters" : ""}`}
-        actions={<Link href={`/vendors/new?type=${type}`} className={btnPrimary}>Add {VENDOR_LABELS[type].toLowerCase()}</Link>}
+        subtitle={`${matching.toLocaleString("en-US")} ${VENDOR_PLURAL[type].toLowerCase()}${f.active ? " match your filters" : ""}`}
+        actions={
+          <>
+            {notSearched > 0 && (
+              <form action={findContactsForNew}>
+                <input type="hidden" name="returnTo" value={returnTo} />
+                <button className={btnSecondary}>Find contacts for {notSearched} new</button>
+              </form>
+            )}
+            {readyNoDrafts > 0 && (
+              <form action={writeDraftsForReady}>
+                <input type="hidden" name="returnTo" value={returnTo} />
+                <button className={btnSecondary}>Write AI drafts for {readyNoDrafts} ready</button>
+              </form>
+            )}
+            <Link href="/vendors/import" className={btnSecondary}>Import</Link>
+            <a href={`/api/vendors/export?format=xlsx&${exportQuery}`} className={btnSecondary}>Export Excel</a>
+            <a href={`/api/vendors/export?format=pdf&${exportQuery}`} className={btnSecondary}>Export PDF</a>
+            <Link href={`/vendors/new?type=${type}`} className={btnPrimary}>Add {VENDOR_LABELS[type].toLowerCase()}</Link>
+          </>
+        }
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
 
@@ -97,6 +120,24 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
           <option value="">All categories</option>
           {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
+        <select name="tier" defaultValue={f.tier ?? ""} className={input}>
+          <option value="">All tiers</option>
+          {Object.entries(TIER_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          <option value="none">No tier</option>
+        </select>
+        <select name="outreach" defaultValue={f.outreach ?? ""} className={input}>
+          <option value="">All outreach</option>
+          {Object.entries(OUTREACH_STATUS_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <select name="contacts" defaultValue={f.contacts ?? ""} className={input}>
+          <option value="">All contact statuses</option>
+          {Object.entries(ENRICHMENT_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+        </select>
+        <select name="country" defaultValue={f.country ?? ""} className={input}>
+          <option value="">All countries</option>
+          {countries.sort((a, b) => b._count - a._count).map((c) => <option key={c.country} value={c.country!}>{countryLabel(c.country)} ({c._count})</option>)}
+          <option value="none">No country</option>
+        </select>
         <div className="flex items-center gap-2">
           <label className="flex items-center gap-1 text-sm text-slate-600">
             <input type="checkbox" name="drafts" value="1" defaultChecked={onlyDrafts} /> Has drafts
@@ -106,13 +147,16 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
       </form>
 
       <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-        <table className="w-full min-w-[900px] text-sm">
+        <table className="w-full min-w-[1100px] text-sm">
           <thead className="bg-slate-50 text-left text-xs text-slate-500">
             <tr>
               <th className="px-3 py-2">{VENDOR_LABELS[type]}</th>
               <th className="px-3 py-2">Category</th>
               <th className="px-3 py-2">Client</th>
+              <th className="px-3 py-2">Tier</th>
               <th className="px-3 py-2">Lead status</th>
+              <th className="px-3 py-2">Outreach</th>
+              <th className="px-3 py-2">Contacts</th>
               <th className="px-3 py-2">Products</th>
               <th className="px-3 py-2">Pending drafts</th>
               <th className="px-3 py-2">Created</th>
@@ -133,7 +177,10 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                   <td className="px-3 py-2">
                     {v.client ? <Link href={`/clients/${v.client.id}`} className="hover:underline">{v.client.name}</Link> : <span className="text-slate-400">Not linked</span>}
                   </td>
+                  <td className="px-3 py-2">{v.tier ? TIER_LABELS[v.tier] : <span className="text-slate-400">-</span>}</td>
                   <td className="px-3 py-2"><StatusBadge status={v.status} /></td>
+                  <td className="px-3 py-2"><OutreachStatusBadge status={v.outreachStatus} /></td>
+                  <td className={`px-3 py-2 text-xs ${v.enrichmentStatus === "READY" ? "text-emerald-700" : v.enrichmentStatus === "NEEDS_REVIEW" ? "text-amber-700" : "text-slate-500"}`}>{ENRICHMENT_LABELS[v.enrichmentStatus]}</td>
                   <td className="px-3 py-2">
                     <Link href={`/vendors/${v.id}?tab=products`} className={v._count.products ? "hover:underline" : "text-slate-400"}>{v._count.products}</Link>
                   </td>
@@ -168,7 +215,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
             })}
             {vendors.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={11} className="px-3 py-8 text-center text-slate-500">
                   No {VENDOR_PLURAL[type].toLowerCase()} here yet.{" "}
                   <Link href={`/vendors/new?type=${type}`} className="text-indigo-600 hover:underline">Add one</Link>.
                 </td>
@@ -177,6 +224,15 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
           </tbody>
         </table>
       </div>
+      {pages > 1 && (
+        <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
+          <span>Page {pageNo} of {pages}</span>
+          <div className="flex gap-2">
+            {pageNo > 1 && <Link href={pageHref(pageNo - 1)} className={btnSecondary}>Previous</Link>}
+            {pageNo < pages && <Link href={pageHref(pageNo + 1)} className={btnSecondary}>Next</Link>}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

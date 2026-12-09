@@ -1,5 +1,5 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { writeDrafts } from "@/lib/ai/draft-writer";
+import { queueDrafts, runDraftQueue } from "@/lib/ai/draft-queue";
 import { runQueuedEnrichment } from "@/lib/enrichment/enricher";
 import { ENTITIES } from "@/lib/outreach/entities";
 import { markNoReply } from "@/lib/outreach/followups";
@@ -59,14 +59,15 @@ export async function GET(req: NextRequest) {
   try {
     const { results: searched, draftsFor } = await runQueuedEnrichment(startedAt, 25_000, 55_000);
     if (Object.keys(searched).length) results.enrichment = searched;
-    if (draftsFor.length) {
-      results.drafts = draftsFor;
-      after(async () => {
-        for (const id of draftsFor) await writeDrafts(id).catch((err) => console.error(`Drafts for vendor ${id} failed`, err));
-      });
-    }
+    if (draftsFor.length) results.draftsQueued = await queueDrafts(draftsFor);
   } catch (err) {
     results.enrichment = { error: err instanceof Error ? err.message : String(err) };
   }
+
+  // AI drafts for vendors waiting for them, after the answer has gone back.
+  after(async () => {
+    const written = await runDraftQueue(startedAt + 290_000);
+    if (Object.keys(written).length) console.log("drafts", written);
+  });
   return NextResponse.json({ results });
 }

@@ -52,3 +52,21 @@ export function countryFromDomain(domain: string | null | undefined): string | n
   const code = ending.toUpperCase();
   return code !== "GB" && COUNTRIES[code] ? code : null;
 }
+
+const COUNTRY_ALIASES: Record<string, string> = {
+  usa: "US", "united states of america": "US", america: "US", "amazon.com": "US",
+  uk: "GB", "great britain": "GB", britain: "GB", england: "GB",
+  deutschland: "DE", italia: "IT", espana: "ES", "españa": "ES", "the netherlands": "NL", holland: "NL",
+  czechia: "CZ", uae: "AE", korea: "KR",
+};
+
+// Codes ("US", "UK"), names ("United States") and Amazon marketplaces ("amazon.co.uk"), as found in sheets.
+export function countryFromInput(value: string | null | undefined): string | null {
+  const key = (value ?? "").toLowerCase().trim().replace(/^(https?:\/\/)?(www\.)?/, "").replace(/[/.]+$/, "");
+  if (!key) return null;
+  if (COUNTRIES[key.toUpperCase()]) return key.toUpperCase();
+  if (COUNTRY_ALIASES[key]) return COUNTRY_ALIASES[key];
+  const byName = Object.entries(COUNTRIES).find(([, c]) => c.label.toLowerCase() === key);
+  if (byName) return byName[0];
+  return key.startsWith("amazon.") ? countryFromDomain(key) : null;
+}

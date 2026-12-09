@@ -4,7 +4,7 @@ import { db } from "@/lib/db";
 import { bestEmail, nameAppearsIn, nameKey } from "@/lib/outreach/contacts";
 import { countryFromDomain } from "@/lib/outreach/countries";
 import { suppressedSet } from "@/lib/outreach/vendor";
-import { normalizeEmail, normalizePhone } from "./contacts";
+import { addContact } from "@/lib/vendors/contact-store";
 import { crawl } from "./crawler";
 import { DnsLookup } from "./dns";
 import { extract } from "./extractor";
@@ -23,6 +23,7 @@ import { findWebsite } from "./website-finder";
 const ABOUT_TEXT_LIMIT = 4000;
 // Shown, never sent to, when the website publishes no address.
 export const GUESSED_MAILBOXES = ["info", "sales"];
+const PARALLEL_SEARCHES = 3;
 export const SEARCHING_NOTE = "Searching the website now…";
 const ERROR_NOTE = "The search stopped because of an error. Try again later.";
 
@@ -43,32 +44,8 @@ class Run {
     this.v = await db.vendor.findUniqueOrThrow({ where: { id: this.v.id }, include: { contacts: true, category: true } });
   }
 
-  // Adds a contact unless it is already saved; a saved one only gains a missing source page.
   async addContact(type: "EMAIL" | "PHONE", raw: string, source: "MANUAL" | "WEBSITE" | "GUESSED", sourceUrl?: string) {
-    const value = type === "EMAIL" ? normalizeEmail(raw) : normalizePhone(raw, this.v.country);
-    if (!value) return;
-    const existing = this.v.contacts.find((c) => c.type === type && c.value === value);
-    if (existing) {
-      if (sourceUrl && !existing.sourceUrl) {
-        Object.assign(existing, await db.vendorContact.update({ where: { id: existing.id }, data: { sourceUrl } }));
-      }
-      return;
-    }
-    const created = await db.vendorContact.upsert({
-      where: { vendorId_type_value: { vendorId: this.v.id, type, value } },
-      update: {},
-      create: { vendorId: this.v.id, type, value, source, sourceUrl: sourceUrl ?? null },
-    });
-    this.v.contacts.push(created);
-    // The Contact tab lists the vendor's own emails and phones; guesses stay on the Outreach tab.
-    if (source !== "GUESSED") {
-      const list = type === "EMAIL" ? this.v.emails : this.v.phones;
-      const same = (x: string) => (type === "EMAIL" ? normalizeEmail(x) : normalizePhone(x, this.v.country)) === value;
-      if (!list.some(same)) {
-        list.push(value);
-        await db.vendor.update({ where: { id: this.v.id }, data: type === "EMAIL" ? { emails: this.v.emails } : { phones: this.v.phones } });
-      }
-    }
+    await addContact(this.v, type, raw, source, sourceUrl);
   }
 
   emails() {
@@ -304,11 +281,14 @@ export async function runQueuedEnrichment(startedAt: number, stopStartingAfterMs
   });
   const results: Record<string, string> = {};
   const draftsFor: string[] = [];
+  // Three sites at a time; each is a different website, so no site gets more than one visitor.
   while (Date.now() - startedAt < stopStartingAfterMs) {
-    const next = await db.vendor.findFirst({ where: { enrichmentStatus: "QUEUED" }, orderBy: { updatedAt: "asc" }, select: { id: true } });
-    if (!next) break;
-    results[next.id] = await runEnrichment(next.id, startedAt + finishByMs);
-    if (results[next.id] === "done" && (await wantsDrafts(next.id))) draftsFor.push(next.id);
+    const next = await db.vendor.findMany({ where: { enrichmentStatus: "QUEUED" }, orderBy: { updatedAt: "asc" }, select: { id: true }, take: PARALLEL_SEARCHES });
+    if (!next.length) break;
+    await Promise.all(next.map(async ({ id }) => {
+      results[id] = await runEnrichment(id, startedAt + finishByMs);
+      if (results[id] === "done" && (await wantsDrafts(id))) draftsFor.push(id);
+    }));
   }
   return { results, draftsFor };
 }
