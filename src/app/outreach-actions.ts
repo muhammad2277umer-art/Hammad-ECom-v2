@@ -1,9 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { isAiConfigured } from "@/lib/ai/deepseek";
+import { writeDrafts } from "@/lib/ai/draft-writer";
 import { db } from "@/lib/db";
 import { back, runAction, str } from "@/lib/form";
-import { isEntity, type Entity } from "@/lib/outreach/entities";
+import { entityForTier, isEntity, type Entity } from "@/lib/outreach/entities";
+import { notifyTeam } from "@/lib/outreach/notify";
+import { CannotQueueEmail, queueFirstEmail } from "@/lib/outreach/queue";
 import { emergencyPause } from "@/lib/outreach/pause";
 import { MAX_FOLLOW_UPS, loadProfile, loadSending, saveProfile, saveSending } from "@/lib/outreach/settings";
 import { markDoNotContact, suppress } from "@/lib/outreach/vendor";
@@ -116,4 +121,77 @@ export async function markReplyHandled(form: FormData) {
     await db.outreachReply.update({ where: { id: str(form, "id")! }, data: { handledAt: new Date() } });
     revalidatePath("/outreach", "layout");
   }, "Marked as answered");
+}
+
+// ---- AI drafts ----
+
+export async function approveDraft(form: FormData) {
+  const id = str(form, "id")!;
+  return runAction(back(form, "/outreach/drafts"), async () => {
+    const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
+    if (!draft) throw new Error("This draft was already reviewed.");
+    const brandEntity = entityForTier(draft.vendor.tier);
+    // Nothing is approved until the right company can send it.
+    if (brandEntity === null) throw new Error(`Choose ${draft.vendor.name}'s tier first.`);
+    if (brandEntity !== draft.client.entityKey) throw new Error("The tier changed after these drafts were written. Write new drafts.");
+    const subject = str(form, "subject");
+    const body = str(form, "body");
+    const edited = (subject && subject !== draft.subject) || (body && body !== draft.body);
+    await db.$transaction([
+      // One email per brand: any other draft, including an older approval, is set aside.
+      db.outreachDraft.updateMany({
+        where: { vendorId: draft.vendorId, id: { not: id }, status: { in: ["PENDING", "APPROVED"] } },
+        data: { status: "DISCARDED", reviewedAt: new Date() },
+      }),
+      db.outreachDraft.update({
+        where: { id },
+        data: { status: "APPROVED", reviewedAt: new Date(), subject: subject ?? draft.subject, body: body ?? draft.body, editedAt: edited ? new Date() : draft.editedAt },
+      }),
+    ]);
+    revalidatePath("/outreach", "layout");
+    try {
+      await queueFirstEmail(await db.outreachDraft.findUniqueOrThrow({ where: { id } }));
+    } catch (err) {
+      if (err instanceof CannotQueueEmail) return `Approved, but the email to ${draft.vendor.name} will not be sent: ${err.message}`;
+      throw err;
+    }
+    return `Approved the email to ${draft.vendor.name}. It is waiting for a sending slot.`;
+  });
+}
+
+export async function saveDraftEdit(form: FormData) {
+  return runAction(back(form, "/outreach/drafts"), async () => {
+    const subject = str(form, "subject");
+    const body = str(form, "body");
+    if (!subject || !body) throw new Error("Subject and email can't be empty.");
+    const res = await db.outreachDraft.updateMany({ where: { id: str(form, "id")!, status: "PENDING" }, data: { subject, body, editedAt: new Date() } });
+    if (!res.count) throw new Error("This draft was already reviewed.");
+  }, "Changes saved");
+}
+
+export async function discardDrafts(form: FormData) {
+  return runAction(back(form, "/outreach/drafts"), async () => {
+    await db.outreachDraft.updateMany({ where: { vendorId: str(form, "vendorId")!, status: "PENDING" }, data: { status: "DISCARDED", reviewedAt: new Date() } });
+    revalidatePath("/outreach", "layout");
+  }, "Drafts discarded");
+}
+
+// Writing takes up to a few minutes (hot brands use DeepSeek's thinking mode),
+// so it runs after the page answers.
+export async function requestDrafts(form: FormData) {
+  const vendorId = str(form, "vendorId")!;
+  return runAction(back(form, `/vendors/${vendorId}`), async () => {
+    const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
+    if (!entityForTier(vendor.tier)) throw new Error(`Choose ${vendor.name}'s tier (Hot, Mid or Low) before writing drafts.`);
+    if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
+    after(async () => {
+      try {
+        await writeDrafts(vendorId);
+      } catch (err) {
+        console.error(`Drafts for ${vendor.name} failed`, err);
+        await notifyTeam(`Drafts for ${vendor.name} could not be written`, err instanceof Error ? err.message : String(err), `/vendors/${vendorId}`);
+      }
+      revalidatePath("/outreach", "layout");
+    });
+  }, "New drafts are being written. Refresh in a minute or two.");
 }

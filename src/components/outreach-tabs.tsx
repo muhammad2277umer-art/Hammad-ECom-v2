@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { ENTITIES, ENTITY_SHORT, type Entity } from "@/lib/outreach/entities";
 
-export function OutreachNav({ current, entity }: { current: "queue" | "replies" | "sending" | "dnc"; entity?: Entity }) {
+export function OutreachNav({ current, entity }: { current: "queue" | "drafts" | "replies" | "sending" | "dnc"; entity?: Entity }) {
   const e = entity ?? "akzamzam";
   const tabs = [
     { key: "queue", label: "Emails", href: `/outreach?e=${e}` },
+    { key: "drafts", label: "Review drafts", href: "/outreach/drafts" },
     { key: "replies", label: "Replies", href: "/outreach/replies" },
     { key: "sending", label: "Sending settings", href: `/outreach/sending?e=${e}` },
     { key: "dnc", label: "Do not contact", href: "/outreach/do-not-contact" },
@@ -16,7 +17,7 @@ export function OutreachNav({ current, entity }: { current: "queue" | "replies" 
           {t.label}
         </Link>
       ))}
-      {entity && current !== "dnc" && current !== "replies" && (
+      {entity && (current === "queue" || current === "sending") && (
         <span className="ml-auto flex gap-1">
           {ENTITIES.map((x) => (
             <Link key={x} href={`?e=${x}`} className={`rounded-full px-3 py-1 text-xs font-semibold ${x === entity ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>
