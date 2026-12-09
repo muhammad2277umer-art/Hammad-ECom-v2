@@ -110,3 +110,10 @@ export async function vendorDoNotContact(form: FormData) {
     revalidatePath("/", "layout");
   }, "Marked Do not contact");
 }
+
+export async function markReplyHandled(form: FormData) {
+  return runAction(back(form, "/outreach/replies"), async () => {
+    await db.outreachReply.update({ where: { id: str(form, "id")! }, data: { handledAt: new Date() } });
+    revalidatePath("/outreach", "layout");
+  }, "Marked as answered");
+}
