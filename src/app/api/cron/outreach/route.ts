@@ -1,4 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
+import { after, NextResponse, type NextRequest } from "next/server";
+import { writeDrafts } from "@/lib/ai/draft-writer";
+import { runQueuedEnrichment } from "@/lib/enrichment/enricher";
 import { ENTITIES } from "@/lib/outreach/entities";
 import { markNoReply } from "@/lib/outreach/followups";
 import { readNewEmails } from "@/lib/outreach/inbox";
@@ -8,19 +10,21 @@ import { sendNext } from "@/lib/outreach/sender";
 import { getSetting, putSetting } from "@/lib/outreach/settings";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+// The answer goes back within a minute; AI drafts for freshly searched brands finish afterwards.
+export const maxDuration = 300;
 
 // Called every minute (by the Hostinger cron, or any cron service) with
 // "Authorization: Bearer CRON_SECRET" or ?secret=CRON_SECRET.
 // Sends at most one email per company, checks bounce rates, reads replies
-// every 5 minutes, and once a day
-// marks silent brands "No reply".
+// every 5 minutes, searches websites of vendors waiting for Find contacts, and once
+// a day marks silent brands "No reply".
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET;
   const given = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? req.nextUrl.searchParams.get("secret");
   if (!secret || given !== secret) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
 
-  const now = new Date();
+  const startedAt = Date.now();
+  const now = new Date(startedAt);
   const results: Record<string, unknown> = {};
   for (const entity of ENTITIES) {
     try {
@@ -49,6 +53,20 @@ export async function GET(req: NextRequest) {
   if (now.getUTCHours() >= 6 && (await getSetting<string>("outreach.no_reply_marked_on")) !== today) {
     await putSetting("outreach.no_reply_marked_on", today);
     for (const entity of ENTITIES) results[`${entity}_no_reply`] = await markNoReply(entity, now);
+  }
+
+  // Website and contact searches for waiting vendors, with what is left of the minute.
+  try {
+    const { results: searched, draftsFor } = await runQueuedEnrichment(startedAt, 25_000, 55_000);
+    if (Object.keys(searched).length) results.enrichment = searched;
+    if (draftsFor.length) {
+      results.drafts = draftsFor;
+      after(async () => {
+        for (const id of draftsFor) await writeDrafts(id).catch((err) => console.error(`Drafts for vendor ${id} failed`, err));
+      });
+    }
+  } catch (err) {
+    results.enrichment = { error: err instanceof Error ? err.message : String(err) };
   }
   return NextResponse.json({ results });
 }

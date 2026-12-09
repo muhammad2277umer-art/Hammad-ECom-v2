@@ -6,6 +6,7 @@ import { after } from "next/server";
 import { isAiConfigured } from "@/lib/ai/deepseek";
 import { writeDrafts } from "@/lib/ai/draft-writer";
 import { db } from "@/lib/db";
+import { enrichAndDraft, queueEnrichment, refresh as refreshContacts } from "@/lib/enrichment/enricher";
 import { back, runAction, str } from "@/lib/form";
 import { entityForTier, isEntity, type Entity } from "@/lib/outreach/entities";
 import { notifyTeam } from "@/lib/outreach/notify";
@@ -241,12 +242,13 @@ export async function addVendorContact(form: FormData) {
     const confidence = (["HIGH", "MEDIUM", "LOW", "UNVERIFIED"].find((c) => c === str(form, "confidence")) ?? "HIGH") as Confidence;
     await db.vendorContact.upsert({
       where: { vendorId_type_value: { vendorId, type, value } },
-      update: { confidence },
-      create: { vendorId, type, value, source: "MANUAL", confidence },
+      update: { confidence, checkedAt: new Date() },
+      create: { vendorId, type, value, source: "MANUAL", confidence, checkedAt: new Date() },
     });
     const v = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
     const list = type === "EMAIL" ? v.emails : v.phones;
     if (!list.includes(value)) await db.vendor.update({ where: { id: vendorId }, data: type === "EMAIL" ? { emails: [...v.emails, value] } : { phones: [...v.phones, value] } });
+    await refreshContacts(vendorId);
     revalidatePath(`/vendors/${vendorId}`);
   }, "Contact added");
 }
@@ -260,4 +262,37 @@ export async function deleteVendorContact(form: FormData) {
     await db.vendor.update({ where: { id: v.id }, data: { emails: v.emails.filter((e) => e !== c.value), phones: v.phones.filter((p) => p !== c.value) } });
     revalidatePath(`/vendors/${c.vendorId}`);
   }, "Contact removed");
+}
+
+// Find website & contacts: searches in the background right away. If that is cut off,
+// the vendor stays queued and the cron picks it up.
+export async function findContacts(form: FormData) {
+  const vendorId = str(form, "vendorId")!;
+  return runAction(back(form, `/vendors/${vendorId}?tab=outreach`), async () => {
+    await queueEnrichment([vendorId]);
+    after(async () => {
+      try {
+        await enrichAndDraft(vendorId, Date.now() + 240_000);
+      } catch (err) {
+        console.error(`Contact search for vendor ${vendorId} failed`, err);
+      }
+      revalidatePath(`/vendors/${vendorId}`);
+    });
+  }, "Searching the website. Refresh in a minute.");
+}
+
+// A guessed address the team trusts becomes a normal, sendable one.
+export async function trustGuessedEmail(form: FormData) {
+  const id = str(form, "id")!;
+  const c = await db.vendorContact.findUniqueOrThrow({ where: { id } });
+  return runAction(back(form, `/vendors/${c.vendorId}?tab=outreach`), async () => {
+    await db.vendorContact.update({ where: { id }, data: { source: "MANUAL", confidence: "HIGH", checkedAt: new Date() } });
+    const v = await db.vendor.findUniqueOrThrow({ where: { id: c.vendorId } });
+    await db.vendor.update({
+      where: { id: v.id },
+      data: v.emails.includes(c.value) ? {} : { emails: [...v.emails, c.value] },
+    });
+    await refreshContacts(v.id);
+    revalidatePath(`/vendors/${c.vendorId}`);
+  }, "This email will be used");
 }

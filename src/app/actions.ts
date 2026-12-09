@@ -1,6 +1,8 @@
 "use server";
 
 import { cookies } from "next/headers";
+import { queueEnrichment } from "@/lib/enrichment/enricher";
+import { mainWebsite, syncContactsWithForm } from "@/lib/enrichment/sync";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { ActivityType, LeadStatus, Marketplace, MailProvider, VendorType } from "@prisma/client";
@@ -200,10 +202,15 @@ export async function saveVendor(form: FormData) {
       if (!mb || mb.clientId !== data.clientId) data.mailboxId = null;
     }
     if (id) {
+      const before = await db.vendor.findUniqueOrThrow({ where: { id }, select: { websites: true, country: true } });
       await db.vendor.update({ where: { id }, data });
+      await syncContactsWithForm(id, data.emails, data.phones, before.country);
+      // A new website is searched again for contacts.
+      if (mainWebsite(data.websites) && mainWebsite(data.websites) !== mainWebsite(before.websites)) await queueEnrichment([id]);
       await wf.changeStatus(id, status, "Changed by hand");
     } else {
-      savedId = (await db.vendor.create({ data: { ...data, status } })).id;
+      // New vendors get the website and contact search on the next cron run.
+      savedId = (await db.vendor.create({ data: { ...data, status, enrichmentStatus: "QUEUED" } })).id;
     }
   } catch (err) {
     redirect(withParam(returnTo, "error", err instanceof Error ? err.message : String(err)));

@@ -2,7 +2,7 @@ import type { Vendor, VendorContact } from "@prisma/client";
 
 // Picks the address an outreach email goes to, ranked the way the PHP CRM did.
 
-const FREE_MAIL = new Set([
+export const FREE_MAIL = new Set([
   "gmail.com", "googlemail.com", "yahoo.com", "hotmail.com", "outlook.com", "live.com", "msn.com",
   "aol.com", "icloud.com", "me.com", "protonmail.com", "proton.me", "gmx.com", "mail.com", "yandex.com",
 ]);

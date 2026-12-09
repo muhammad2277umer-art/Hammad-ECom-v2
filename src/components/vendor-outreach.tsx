@@ -1,10 +1,12 @@
 import Link from "next/link";
 import {
-  addVendorContact, deleteVendorContact, requestDrafts, saveVendorOutreach, vendorDoNotContact,
+  addVendorContact, deleteVendorContact, findContacts, requestDrafts, saveVendorOutreach, trustGuessedEmail, vendorDoNotContact,
 } from "@/app/outreach-actions";
 import { Card, Field, btnDanger, btnPrimary, btnSecondary, fmtDateTime, input } from "@/components/ui";
 import { REPLY_INTENT_LABELS } from "@/lib/ai/reply-classifier";
 import { db } from "@/lib/db";
+import { SEARCHING_NOTE } from "@/lib/enrichment/enricher";
+import { formatPhone } from "@/lib/enrichment/contacts";
 import { bestEmail } from "@/lib/outreach/contacts";
 import { COUNTRIES } from "@/lib/outreach/countries";
 import { ENTITY_LABELS, entityForTier } from "@/lib/outreach/entities";
@@ -34,6 +36,7 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
   const suppressed = await suppressedSet(all);
   const recipient = bestEmail(v, v.contacts, suppressed);
   const here = `/vendors/${v.id}?tab=outreach`;
+  const searching = v.enrichmentStatus === "QUEUED" || v.enrichmentNote === SEARCHING_NOTE;
 
   return (
     <div className="space-y-6">
@@ -42,6 +45,11 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <OutreachStatusBadge status={v.outreachStatus} />
+            <form action={findContacts}>
+              <input type="hidden" name="vendorId" value={v.id} />
+              <input type="hidden" name="returnTo" value={here} />
+              <button className={btnSecondary} disabled={searching}>{searching ? "Searching…" : "Find website & contacts"}</button>
+            </form>
             {v.drafts.length > 0 && <Link href="/outreach/drafts" className={btnSecondary}>Review {v.drafts.length} drafts</Link>}
             <form action={requestDrafts}>
               <input type="hidden" name="vendorId" value={v.id} />
@@ -61,7 +69,9 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
         <p className="mb-4 text-sm text-slate-600">
           {entity ? <>Emailed by <b>{ENTITY_LABELS[entity]}</b></> : "Choose a tier to decide which company emails this brand"}
           {" · "}Next email goes to <b className={recipient ? "" : "text-rose-600"}>{recipient ?? "no sendable address"}</b>
+          {v.enrichmentStatus === "QUEUED" && <span className="block text-slate-500">Waiting for the website and contact search (runs within a few minutes).</span>}
           {v.enrichmentNote && <span className="block text-amber-700">{v.enrichmentNote}</span>}
+          {v.enrichedAt && <span className="block text-xs text-slate-400">Last searched {fmtDateTime(v.enrichedAt)}</span>}
         </p>
         <form action={saveVendorOutreach} className="grid gap-4 md:grid-cols-4">
           <input type="hidden" name="id" value={v.id} />
@@ -107,11 +117,17 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
           {v.contacts.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-3 py-2">
               <span className="w-12 text-xs text-slate-400">{c.type === "EMAIL" ? "Email" : "Phone"}</span>
-              <span className={`font-medium ${suppressed.has(c.value) ? "line-through text-slate-400" : ""}`}>{c.value}</span>
+              <span className={`font-medium ${suppressed.has(c.value) ? "line-through text-slate-400" : ""}`}>{c.type === "PHONE" ? formatPhone(c.value) : c.value}</span>
               {c.confidence && <span className={`text-xs ${CONFIDENCE_STYLE[c.confidence]}`}>{c.confidence.toLowerCase()}</span>}
               <span className="text-xs text-slate-400">{c.source.toLowerCase()}</span>
               {c.sourceUrl && <a href={c.sourceUrl} target="_blank" rel="noreferrer" className="text-xs text-indigo-600 hover:underline">found here</a>}
               {suppressed.has(c.value) && <span className="text-xs text-rose-600">do not contact</span>}
+              {c.type === "EMAIL" && c.source === "GUESSED" && (
+                <form action={trustGuessedEmail}>
+                  <input type="hidden" name="id" value={c.id} />
+                  <button className="text-xs text-indigo-600 hover:underline">Use this email</button>
+                </form>
+              )}
               <form action={deleteVendorContact} className="ml-auto">
                 <input type="hidden" name="id" value={c.id} />
                 <button className="text-xs text-rose-600 hover:underline">Remove</button>
