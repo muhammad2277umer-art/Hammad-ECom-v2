@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
 import { followUpDueWhere } from "@/lib/workflow";
 import { MessageList } from "@/components/messages";
+import { OutreachDashboard } from "@/components/outreach-dashboard";
 import { Card, Flash, PageHeader, Stat, StatusBadge, btnPrimary, btnSecondary, fmtDate, one, type SearchParams } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
         }
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
+      <OutreachDashboard />
+      <h2 className="mb-3 text-sm font-semibold text-slate-700">Vendors and client mailboxes</h2>
 
       <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {VENDOR_TYPES.map((t) => (
