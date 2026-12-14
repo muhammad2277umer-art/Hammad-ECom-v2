@@ -62,11 +62,38 @@ async function folderPath(client: ImapFlow, mailbox: Mailbox, use: "\\Sent" | "\
   return list.find((f) => name.test(f.name))?.path ?? (use === "\\Sent" ? "Sent" : "Drafts");
 }
 
+// ImapFlow reports most server refusals as a bare "Command failed"; say what the server meant.
+export function explainImapError(err: unknown, host?: string | null): Error {
+  const e = (err ?? {}) as { authenticationFailed?: boolean; responseText?: string; code?: string; message?: string };
+  const text = e.responseText ?? "";
+  if (e.authenticationFailed || /AUTHENTICATIONFAILED|Invalid credentials|LOGIN failed|Application-specific password/i.test(text)) {
+    return new Error(
+      "The mail server rejected the login. For Gmail, the password must be a 16-letter Google app password " +
+        "(Google Account → Security → 2-Step Verification → App passwords), not your normal Gmail password.",
+    );
+  }
+  if (/IMAP access is disabled|enable IMAP/i.test(text)) return new Error("IMAP is turned off for this mailbox. In Gmail: Settings → Forwarding and POP/IMAP → Enable IMAP.");
+  if (e.code === "ENOTFOUND") return new Error(`Could not find the mail server "${host}". For Gmail the IMAP host is imap.gmail.com, port 993.`);
+  if (e.code === "ETIMEDOUT" || e.code === "ECONNREFUSED") return new Error(`Could not reach the mail server "${host}". Check the IMAP host and port (Gmail: imap.gmail.com, 993).`);
+  if (text) return new Error(`Mail server said: ${text}`);
+  return err instanceof Error ? err : new Error(String(err));
+}
+
+export async function connectImap(client: ImapFlow, host?: string | null) {
+  try {
+    await client.connect();
+  } catch (err) {
+    throw explainImapError(err, host);
+  }
+}
+
 async function withClient<T>(mailbox: Mailbox, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
   const client = imapClient(mailbox);
-  await client.connect();
+  await connectImap(client, mailbox.imapHost);
   try {
     return await fn(client);
+  } catch (err) {
+    throw explainImapError(err, mailbox.imapHost);
   } finally {
     await client.logout().catch(() => {});
   }
