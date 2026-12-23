@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { MailFolder } from "@prisma/client";
+import { googleConfigured } from "@/lib/mail/google";
 import { addMailbox, deleteClient, deleteMailbox, syncMailbox, writeDraft, writeFollowUp } from "@/app/actions";
 import { db } from "@/lib/db";
 import { MARKETPLACE_LABELS, VENDOR_LABELS } from "@/lib/constants";
@@ -66,6 +67,9 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
     return `/clients/${client.id}?${q}#mailbox`;
   };
   const returnTo = mbQuery({}).replace("#mailbox", "");
+  const googleReady = googleConfigured();
+  const googleHref = (hint?: string) =>
+    `/api/google/connect?${new URLSearchParams({ clientId: client.id, returnTo, ...(hint ? { hint } : {}) })}`;
 
   return (
     <div>
@@ -173,7 +177,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                     className={`rounded-md border px-3 py-1.5 text-sm ${m.id === mailbox.id ? "border-indigo-500 bg-indigo-50 text-indigo-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}
                   >
                     {m.address}
-                    <span className="ml-1 text-xs text-slate-400">{m.provider === "DEMO" ? "demo" : "IMAP"}</span>
+                    <span className="ml-1 text-xs text-slate-400">{m.provider === "DEMO" ? "demo" : m.oauthRefreshEnc ? "Google" : "IMAP"}</span>
                   </Link>
                 ))}
               </div>
@@ -191,9 +195,15 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                     <input type="hidden" name="address" value={mailbox.address} />
                     <input type="hidden" name="provider" value="IMAP" />
                     <input type="hidden" name="returnTo" value={returnTo} />
-                    <p className="text-xs text-slate-500">Leave a field blank to keep what is saved now. Password saved: {mailbox.passwordEnc ? "yes" : "no"}.</p>
+                    <p className="text-xs text-slate-500">
+                      {mailbox.oauthRefreshEnc ? "Connected with Google. " : `Password saved: ${mailbox.passwordEnc ? "yes" : "no"}. `}
+                      Leave a field blank to keep what is saved now.
+                      {/gmail\.com$/i.test(mailbox.imapHost ?? "") && (
+                        <> Or <a href={googleHref(mailbox.address)} className="font-medium text-indigo-600 hover:underline">reconnect with Google</a>.</>
+                      )}
+                    </p>
                     <div className="grid gap-3 sm:grid-cols-4">
-                      <Field label="Password / app password"><input name="password" type="password" required={!mailbox.passwordEnc} className={input} autoComplete="new-password" /></Field>
+                      <Field label="Password / app password"><input name="password" type="password" required={!mailbox.passwordEnc && !mailbox.oauthRefreshEnc} className={input} autoComplete="new-password" /></Field>
                       <Field label="Username (if not the address)"><input name="username" placeholder={mailbox.username ?? ""} className={input} /></Field>
                       <Field label="IMAP host"><input name="imapHost" placeholder={mailbox.imapHost ?? "imap.gmail.com"} className={input} /></Field>
                       <Field label="IMAP port"><input name="imapPort" placeholder={String(mailbox.imapPort ?? 993)} className={input} /></Field>
@@ -233,8 +243,17 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             <p className="text-sm text-slate-500">No mailbox yet. Add the worker mailbox used for this client below.</p>
           )}
 
-          <details className="mt-6 rounded-md border border-slate-200">
-            <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700">Add a mailbox</summary>
+          <div className="mt-6 flex flex-wrap items-center gap-3 rounded-md border border-slate-200 p-3">
+            <a href={googleHref()} className={btnPrimary}>Sign in with Google</a>
+            <span className="text-xs text-slate-500">
+              {googleReady
+                ? "Connect a Gmail or Google Workspace mailbox with one click, no app password needed."
+                : "Google sign-in isn't set up on the server yet. Use \"Add a mailbox\" with an app password for now."}
+            </span>
+          </div>
+
+          <details className="mt-3 rounded-md border border-slate-200">
+            <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700">Add a mailbox with a password (any provider)</summary>
             <form action={addMailbox} className="space-y-3 border-t border-slate-100 p-3">
               <input type="hidden" name="clientId" value={client.id} />
               <div className="grid gap-3 sm:grid-cols-3">

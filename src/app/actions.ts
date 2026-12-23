@@ -683,7 +683,7 @@ export async function addMailbox(form: FormData) {
     const passwordEnc = password ? encrypt(password) : existing?.passwordEnc ?? null;
 
     if (provider === "IMAP") {
-      if (!passwordEnc) throw new Error("Enter the mailbox password (for Gmail, a 16-letter app password). Nothing was saved.");
+      if (!passwordEnc && !existing?.oauthRefreshEnc) throw new Error("Enter the mailbox password (for Gmail, a 16-letter app password). Nothing was saved.");
       if (!imapHost || !smtpHost) {
         throw new Error("Enter the IMAP and SMTP host for this mailbox (see the table under the form). Nothing was saved.");
       }
@@ -698,6 +698,8 @@ export async function addMailbox(form: FormData) {
       smtpPort,
       username: str(form, "username") ?? existing?.username ?? null,
       passwordEnc,
+      // A newly typed password replaces a Google sign-in.
+      oauthRefreshEnc: password ? null : existing?.oauthRefreshEnc ?? null,
       sentFolder: str(form, "sentFolder") ?? existing?.sentFolder ?? null,
       draftsFolder: str(form, "draftsFolder") ?? existing?.draftsFolder ?? null,
       lastError: null,

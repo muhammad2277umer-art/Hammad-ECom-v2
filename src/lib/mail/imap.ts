@@ -4,35 +4,41 @@ import { simpleParser, type AddressObject } from "mailparser";
 import nodemailer from "nodemailer";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { decrypt } from "../crypto";
+import { googleAccessToken } from "./google";
 import type { FetchResult, MailAdapter, OutgoingMessage, RemoteMessage } from "./types";
 
 const FETCH_LIMIT = 200;
 
-function password(mailbox: Mailbox) {
+// How IMAP and SMTP log in: a Google access token for mailboxes connected with
+// "Sign in with Google", otherwise the saved password.
+async function credentials(mailbox: Mailbox) {
+  const user = mailbox.username || mailbox.address;
+  if (mailbox.oauthRefreshEnc) return { user, accessToken: await googleAccessToken(mailbox) };
   if (!mailbox.passwordEnc) throw new Error("Mailbox has no password saved");
-  return decrypt(mailbox.passwordEnc);
+  return { user, pass: decrypt(mailbox.passwordEnc) };
 }
 
-function imapClient(mailbox: Mailbox) {
+export async function imapClient(mailbox: Mailbox) {
   if (!mailbox.imapHost) throw new Error("IMAP host is missing");
   const port = mailbox.imapPort ?? 993;
   return new ImapFlow({
     host: mailbox.imapHost,
     port,
     secure: port === 993,
-    auth: { user: mailbox.username || mailbox.address, pass: password(mailbox) },
+    auth: await credentials(mailbox),
     logger: false,
   });
 }
 
-export function smtpTransport(mailbox: Mailbox) {
+export async function smtpTransport(mailbox: Mailbox) {
   if (!mailbox.smtpHost) throw new Error("SMTP host is missing");
   const port = mailbox.smtpPort ?? 465;
+  const c = await credentials(mailbox);
   return nodemailer.createTransport({
     host: mailbox.smtpHost,
     port,
     secure: port === 465,
-    auth: { user: mailbox.username || mailbox.address, pass: password(mailbox) },
+    auth: "accessToken" in c ? { type: "OAuth2", user: c.user, accessToken: c.accessToken } : c,
   });
 }
 
@@ -88,7 +94,7 @@ export async function connectImap(client: ImapFlow, host?: string | null) {
 }
 
 async function withClient<T>(mailbox: Mailbox, fn: (c: ImapFlow) => Promise<T>): Promise<T> {
-  const client = imapClient(mailbox);
+  const client = await imapClient(mailbox);
   await connectImap(client, mailbox.imapHost);
   try {
     return await fn(client);
@@ -128,7 +134,7 @@ export const imapAdapter: MailAdapter = {
   },
 
   async send(mailbox, msg) {
-    await smtpTransport(mailbox).sendMail(mailOptions(msg));
+    await (await smtpTransport(mailbox)).sendMail(mailOptions(msg));
     // Gmail stores SMTP-sent mail in Sent by itself; most other hosts don't.
     if (!/gmail\.com$/i.test(mailbox.smtpHost ?? "")) {
       const raw = await buildRaw(msg);
@@ -191,6 +197,6 @@ export const imapAdapter: MailAdapter = {
     await withClient(mailbox, async (client) => {
       await client.list();
     });
-    await smtpTransport(mailbox).verify();
+    await (await smtpTransport(mailbox)).verify();
   },
 };

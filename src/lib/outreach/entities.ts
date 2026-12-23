@@ -50,5 +50,5 @@ export async function entityClient(entity: Entity): Promise<EntityClient> {
 
 // The mailbox an entity sends from: the first one with SMTP set up.
 export function sendingMailbox(client: EntityClient): Mailbox | null {
-  return client.mailboxes.find((m) => m.provider === "IMAP" && m.smtpHost && m.passwordEnc) ?? null;
+  return client.mailboxes.find((m) => m.provider === "IMAP" && m.smtpHost && (m.passwordEnc || m.oauthRefreshEnc)) ?? null;
 }

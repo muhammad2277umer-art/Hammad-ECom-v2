@@ -83,7 +83,7 @@ async function send(entity: Entity, m: OutreachMessage, s: SendingSettings, now:
 
   try {
     if (test) console.log(`[outreach test mode] ${entity} → ${mail.to}: ${mail.subject}`);
-    else await smtpTransport(mailbox!).sendMail(mail);
+    else await (await smtpTransport(mailbox!)).sendMail(mail);
   } catch (err) {
     console.error(err);
     const reason = (err instanceof Error ? err.message : String(err)).slice(0, 250);
