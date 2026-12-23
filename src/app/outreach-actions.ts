@@ -120,6 +120,7 @@ export async function removeSuppression(form: FormData) {
 export async function vendorDoNotContact(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, `/vendors/${id}`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT");
     await markDoNotContact(id, str(form, "note"));
     revalidatePath("/", "layout");
   }, "Marked Do not contact");
@@ -127,7 +128,7 @@ export async function vendorDoNotContact(form: FormData) {
 
 export async function markReplyHandled(form: FormData) {
   return runAction(back(form, "/outreach/replies"), async () => {
-    const viewer = await requireRole();
+    const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
     await db.outreachReply.update({ where: { id: str(form, "id")! }, data: { handledAt: new Date(), handledById: viewer.id } });
     revalidatePath("/outreach", "layout");
   }, "Marked as answered");
@@ -138,7 +139,7 @@ export async function markReplyHandled(form: FormData) {
 export async function approveDraft(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, "/outreach/drafts"), async () => {
-    const viewer = await requireRole();
+    const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
     const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
     if (!draft) throw new Error("This draft was already reviewed.");
     const brandEntity = entityForTier(draft.vendor.tier);
@@ -172,6 +173,7 @@ export async function approveDraft(form: FormData) {
 
 export async function saveDraftEdit(form: FormData) {
   return runAction(back(form, "/outreach/drafts"), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT");
     const subject = str(form, "subject");
     const body = str(form, "body");
     if (!subject || !body) throw new Error("Subject and email can't be empty.");
@@ -182,6 +184,7 @@ export async function saveDraftEdit(form: FormData) {
 
 export async function discardDrafts(form: FormData) {
   return runAction(back(form, "/outreach/drafts"), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT");
     await db.outreachDraft.updateMany({ where: { vendorId: str(form, "vendorId")!, status: "PENDING" }, data: { status: "DISCARDED", reviewedAt: new Date() } });
     revalidatePath("/outreach", "layout");
   }, "Drafts discarded");
@@ -192,6 +195,7 @@ export async function discardDrafts(form: FormData) {
 export async function requestDrafts(form: FormData) {
   const vendorId = str(form, "vendorId")!;
   return runAction(back(form, `/vendors/${vendorId}`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT");
     const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
     if (!entityForTier(vendor.tier)) throw new Error(`Choose ${vendor.name}'s tier (Hot, Mid or Low) before writing drafts.`);
     if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
@@ -214,7 +218,7 @@ const TIERS = ["HOT", "MID", "LOW"] as const;
 export async function saveVendorOutreach(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, `/vendors/${id}?tab=outreach`), async () => {
-    const viewer = await requireRole();
+    const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
     const tierRaw = str(form, "tier");
     const tier = TIERS.find((t) => t === tierRaw) ?? null;
     const entity = entityForTier(tier);
@@ -242,6 +246,7 @@ export async function saveVendorOutreach(form: FormData) {
 export async function addVendorContact(form: FormData) {
   const vendorId = str(form, "vendorId")!;
   return runAction(back(form, `/vendors/${vendorId}?tab=outreach`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT", "RESEARCHER");
     const type = str(form, "type") === "PHONE" ? "PHONE" : "EMAIL";
     let value = str(form, "value");
     if (!value) throw new Error("Enter an email or phone number.");
@@ -267,6 +272,7 @@ export async function deleteVendorContact(form: FormData) {
   const id = str(form, "id")!;
   const c = await db.vendorContact.findUniqueOrThrow({ where: { id } });
   return runAction(back(form, `/vendors/${c.vendorId}?tab=outreach`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT", "RESEARCHER");
     await db.vendorContact.delete({ where: { id } });
     const v = await db.vendor.findUniqueOrThrow({ where: { id: c.vendorId } });
     await db.vendor.update({ where: { id: v.id }, data: { emails: v.emails.filter((e) => e !== c.value), phones: v.phones.filter((p) => p !== c.value) } });
@@ -279,6 +285,7 @@ export async function deleteVendorContact(form: FormData) {
 export async function findContacts(form: FormData) {
   const vendorId = str(form, "vendorId")!;
   return runAction(back(form, `/vendors/${vendorId}?tab=outreach`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT", "RESEARCHER");
     await queueEnrichment([vendorId]);
     after(async () => {
       try {
@@ -296,6 +303,7 @@ export async function trustGuessedEmail(form: FormData) {
   const id = str(form, "id")!;
   const c = await db.vendorContact.findUniqueOrThrow({ where: { id } });
   return runAction(back(form, `/vendors/${c.vendorId}?tab=outreach`), async () => {
+    await requireRole("ADMIN", "MANAGER", "AGENT", "RESEARCHER");
     await db.vendorContact.update({ where: { id }, data: { source: "MANUAL", confidence: "HIGH", checkedAt: new Date() } });
     const v = await db.vendor.findUniqueOrThrow({ where: { id: c.vendorId } });
     await db.vendor.update({

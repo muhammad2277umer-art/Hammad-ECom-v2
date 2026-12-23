@@ -22,7 +22,13 @@ export const currentUser = cache(async (): Promise<Viewer | null> => {
   return u && u.isActive ? { id: u.id, name: u.name, role: u.role } : null;
 });
 
-export const ROLE_LABELS: Record<UserRole, string> = { ADMIN: "Admin", MANAGER: "Manager", AGENT: "Agent" };
+export const ROLE_LABELS: Record<UserRole, string> = {
+  ADMIN: "Admin",
+  MANAGER: "Manager",
+  HUNTER: "Hunter",
+  RESEARCHER: "Researcher",
+  AGENT: "Outreach",
+};
 export const isLead = (v: Viewer | null) => v?.role === "ADMIN" || v?.role === "MANAGER";
 
 // For server actions and pages: signs out a removed account, refuses a role that may not.
@@ -30,7 +36,7 @@ export async function requireRole(...roles: UserRole[]): Promise<Viewer> {
   const v = await currentUser();
   if (!v) redirect("/login");
   if (roles.length && !roles.includes(v.role)) {
-    throw new Error(`Only ${roles.map((r) => ROLE_LABELS[r].toLowerCase()).join(" or ")}s can do this.`);
+    throw new Error(`The ${ROLE_LABELS[v.role]} role can't do this.`);
   }
   return v;
 }
@@ -39,6 +45,6 @@ export async function requireRole(...roles: UserRole[]): Promise<Viewer> {
 export async function requirePageRole(...roles: UserRole[]) {
   const v = await currentUser();
   if (!v) redirect("/login");
-  if (!roles.includes(v.role)) redirect(`/?error=${encodeURIComponent(`That page is for ${roles.map((r) => ROLE_LABELS[r].toLowerCase()).join(" and ")}s.`)}`);
+  if (!roles.includes(v.role)) redirect(`/?error=${encodeURIComponent(`That page isn't part of the ${ROLE_LABELS[v.role]} role.`)}`);
   return v;
 }

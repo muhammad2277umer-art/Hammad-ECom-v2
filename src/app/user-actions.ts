@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { runAction, str } from "@/lib/form";
 import { requireRole } from "@/lib/session";
 
-const ROLES: UserRole[] = ["ADMIN", "MANAGER", "AGENT"];
+const ROLES: UserRole[] = ["ADMIN", "MANAGER", "HUNTER", "RESEARCHER", "AGENT"];
 const role = (form: FormData) => ROLES.find((r) => r === str(form, "role")) ?? "AGENT";
 
 function password(form: FormData) {

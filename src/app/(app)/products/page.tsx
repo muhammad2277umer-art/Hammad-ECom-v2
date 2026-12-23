@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { Prisma, VendorType } from "@prisma/client";
+import { productVendorScope } from "@/lib/access";
+import { currentUser } from "@/lib/session";
 import { db } from "@/lib/db";
 import { VENDOR_LABELS, VENDOR_TYPES } from "@/lib/constants";
 import {
@@ -27,6 +29,7 @@ function period(days?: number | null) {
 
 export default async function ProductsPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
+  const scope = productVendorScope((await currentUser())!);
   const q = one(sp.q)?.trim();
   const type = VENDOR_TYPES.find((t) => t === one(sp.type)) as VendorType | undefined;
   const vendorId = one(sp.vendorId);
@@ -47,6 +50,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
     ...(aPlus === "no" && { aPlus: false }),
     ...(vendorId && { vendorId }),
     vendor: {
+      ...scope,
       ...(type && { type }),
       ...(clientId && { clientId }),
     },
@@ -59,7 +63,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Sea
       orderBy: sort.orderBy,
     }),
     db.product.aggregate({ where, _sum: { forecastPurchase: true, monthlySales: true } }),
-    db.vendor.findMany({ select: { id: true, name: true, type: true }, orderBy: { name: "asc" } }),
+    db.vendor.findMany({ where: scope, select: { id: true, name: true, type: true }, orderBy: { name: "asc" } }),
     db.client.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
   const filtered = Boolean(q || type || vendorId || clientId || aPlus);

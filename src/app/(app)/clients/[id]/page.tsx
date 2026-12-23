@@ -72,7 +72,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
       <PageHeader
         title={client.name}
         subtitle={`${client.storeName ?? "No store name"} · ${MARKETPLACE_LABELS[client.marketplace]}`}
-        actions={<Link href={`/vendors/new?clientId=${client.id}`} className={btnPrimary}>Add vendor for this client</Link>}
+        actions={<Link href={`/vendors?clientId=${client.id}`} className={btnPrimary}>Open in Vendors</Link>}
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
 

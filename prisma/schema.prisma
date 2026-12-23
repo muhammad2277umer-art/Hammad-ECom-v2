@@ -10,6 +10,7 @@ datasource db {
 
 enum LeadStatus {
   UNTOUCHED
+  IN_PROGRESS
   EMAILED
   FOLLOW_UP
   APPROVED
@@ -29,6 +30,7 @@ enum Marketplace {
   TIKTOK
   EBAY
   ETSY
+  TEMU
   OTHER
 }
 
@@ -94,56 +96,74 @@ model Client {
 }
 
 model Vendor {
-  id               String            @id @default(cuid())
-  name             String
-  type             VendorType        @default(BRAND)
-  categoryId       String?
-  category         Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  status           LeadStatus        @default(UNTOUCHED)
-  clientId         String?
-  client           Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  mailboxId        String?
-  mailbox          Mailbox?          @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
-  contactName      String?
-  emails           String[]
-  phones           String[]
-  websites         String[]
-  socials          String[]
-  address          String?
-  description      String?
+  id                  String            @id @default(cuid())
+  name                String
+  type                VendorType        @default(BRAND)
+  categoryId          String?
+  category            Category?         @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  status              LeadStatus        @default(UNTOUCHED)
+  clientId            String?
+  client              Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  mailboxId           String?
+  mailbox             Mailbox?          @relation(fields: [mailboxId], references: [id], onDelete: SetNull)
+  contactName         String?
+  emails              String[]
+  phones              String[]
+  websites            String[]
+  socials             String[]
+  address             String?
+  description         String?
   // Merged in from the Seller Edge (Laravel) CRM.
-  nameKey          String?           @unique
-  legacyId         Int?              @unique
-  domain           String?           @unique
-  country          String?
-  tier             BrandTier?
-  businessType     String?
-  source           DataSource        @default(MANUAL)
-  enrichmentStatus EnrichmentStatus  @default(PENDING)
-  enrichmentNote   String?
-  enrichedAt       DateTime?
-  aboutText        String?
-  personalNote     String?
-  outreachStatus   OutreachStatus    @default(NOT_CONTACTED)
-  lastContactedAt  DateTime?
-  lastEditedById   String?
-  lastEditedBy     User?             @relation("VendorEditor", fields: [lastEditedById], references: [id], onDelete: SetNull)
-  lastEditedAt     DateTime?
-  contacts         VendorContact[]
-  drafts           OutreachDraft[]
-  outreachMessages OutreachMessage[]
-  outreachReplies  OutreachReply[]
-  suppressions     Suppression[]
-  aiUsages         AiUsage[]
-  firstEmailedAt   DateTime?
-  lastEmailedAt    DateTime?
-  repliedAt        DateTime?
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
-  emailMessages    EmailMessage[]
-  products         Product[]
-  activities       Activity[]
-  purchaseItems    PurchaseItem[]
+  nameKey             String?           @unique
+  legacyId            Int?              @unique
+  domain              String?           @unique
+  country             String?
+  tier                BrandTier?
+  businessType        String?
+  source              DataSource        @default(MANUAL)
+  enrichmentStatus    EnrichmentStatus  @default(PENDING)
+  enrichmentNote      String?
+  enrichedAt          DateTime?
+  aboutText           String?
+  personalNote        String?
+  outreachStatus      OutreachStatus    @default(NOT_CONTACTED)
+  lastContactedAt     DateTime?
+  lastEditedById      String?
+  lastEditedBy        User?             @relation("VendorEditor", fields: [lastEditedById], references: [id], onDelete: SetNull)
+  lastEditedAt        DateTime?
+  // The three-step workflow: a hunter adds the vendor, a researcher fills in
+  // contacts and links (UNTOUCHED -> IN_PROGRESS), outreach approves it.
+  marketplaces        Marketplace[]     @default([])
+  referral            String?
+  facebook            String?
+  instagram           String?
+  tiktok              String?
+  marketplaceProfiles String[]          @default([])
+  huntedById          String?
+  huntedBy            User?             @relation("VendorHunter", fields: [huntedById], references: [id], onDelete: SetNull)
+  researchedById      String?
+  researchedBy        User?             @relation("VendorResearcher", fields: [researchedById], references: [id], onDelete: SetNull)
+  researchedAt        DateTime?
+  approvedById        String?
+  approvedBy          User?             @relation("VendorApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt          DateTime?
+  portals             VendorPortal[]
+  documents           VendorDocument[]
+  contacts            VendorContact[]
+  drafts              OutreachDraft[]
+  outreachMessages    OutreachMessage[]
+  outreachReplies     OutreachReply[]
+  suppressions        Suppression[]
+  aiUsages            AiUsage[]
+  firstEmailedAt      DateTime?
+  lastEmailedAt       DateTime?
+  repliedAt           DateTime?
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  emailMessages       EmailMessage[]
+  products            Product[]
+  activities          Activity[]
+  purchaseItems       PurchaseItem[]
 
   @@index([clientId])
   @@index([status])
@@ -151,6 +171,38 @@ model Vendor {
   @@index([outreachStatus])
   @@index([tier])
   @@index([country])
+  @@index([huntedById])
+}
+
+// A vendor's seller portal and its login, saved when the vendor is approved.
+model VendorPortal {
+  id          String   @id @default(cuid())
+  vendorId    String
+  vendor      Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  url         String
+  username    String?
+  // Encrypted with APP_SECRET, like mailbox passwords.
+  passwordEnc String?
+  createdAt   DateTime @default(now())
+
+  @@index([vendorId])
+}
+
+// Files from the vendor (price lists, agreements, certificates). Kept in the
+// database so only signed-in people with access can download them.
+model VendorDocument {
+  id           String   @id @default(cuid())
+  vendorId     String
+  vendor       Vendor   @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+  name         String
+  mimeType     String
+  size         Int
+  data         Bytes
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+
+  @@index([vendorId])
 }
 
 // Amazon research for one product a vendor sells.
@@ -259,10 +311,14 @@ model EmailMessage {
 // Outreach, merged in from the Seller Edge (Laravel) CRM.
 // ---------------------------------------------------------------------------
 
+// HUNTER adds vendors and works on products, RESEARCHER fills in contacts and
+// links, AGENT ("Outreach" in the app) talks to vendors and approves them.
 enum UserRole {
   ADMIN
   MANAGER
   AGENT
+  HUNTER
+  RESEARCHER
 }
 
 enum BrandTier {
@@ -350,20 +406,24 @@ enum SuppressionReason {
 }
 
 model User {
-  id              String            @id @default(cuid())
-  legacyId        Int?              @unique
-  name            String
-  email           String            @unique
+  id                String            @id @default(cuid())
+  legacyId          Int?              @unique
+  name              String
+  email             String            @unique
   // bcrypt hash; the Laravel CRM's hashes carry over, so passwords keep working.
-  passwordHash    String
-  role            UserRole          @default(AGENT)
-  isActive        Boolean           @default(true)
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
-  editedVendors   Vendor[]          @relation("VendorEditor")
-  reviewedDrafts  OutreachDraft[]
-  createdMessages OutreachMessage[]
-  handledReplies  OutreachReply[]
+  passwordHash      String
+  role              UserRole          @default(AGENT)
+  isActive          Boolean           @default(true)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+  editedVendors     Vendor[]          @relation("VendorEditor")
+  huntedVendors     Vendor[]          @relation("VendorHunter")
+  researchedVendors Vendor[]          @relation("VendorResearcher")
+  approvedVendors   Vendor[]          @relation("VendorApprover")
+  uploadedDocuments VendorDocument[]
+  reviewedDrafts    OutreachDraft[]
+  createdMessages   OutreachMessage[]
+  handledReplies    OutreachReply[]
 }
 
 model VendorContact {

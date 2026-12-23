@@ -5,17 +5,20 @@ import { queueEnrichment } from "@/lib/enrichment/enricher";
 import { mainWebsite, syncContactsWithForm } from "@/lib/enrichment/sync";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import type { ActivityType, LeadStatus, Marketplace, MailProvider, VendorType } from "@prisma/client";
+import type { ActivityType, Marketplace, MailProvider, VendorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { AUTH_COOKIE, SESSION_DAYS, sessionToken } from "@/lib/auth";
 import {
-  BSR_DAYS, DOMINANT_SELLER_DAYS, PRICE_DAYS, PURCHASE_UNITS, STOCK_RATE_DAYS,
+  BSR_DAYS, DOMINANT_SELLER_DAYS, MARKETPLACES, PRICE_DAYS, PURCHASE_UNITS, STATUSES, STOCK_RATE_DAYS, VENDOR_TYPES,
 } from "@/lib/constants";
+import {
+  CLIENT_ROLES, MAILBOX_ROLES, OUTREACH_ROLES, PRODUCT_ROLES, RESEARCH_ROLES, can, needRole, vendorFor,
+} from "@/lib/access";
 import { encrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { adapterFor } from "@/lib/mail";
 import * as wf from "@/lib/workflow";
-import { currentUser } from "@/lib/session";
+import { currentUser, type Viewer } from "@/lib/session";
 
 function str(form: FormData, key: string) {
   const v = form.get(key);
@@ -94,6 +97,7 @@ export async function logout() {
 export async function createCategory(form: FormData) {
   const name = str(form, "name");
   return run(back(form, "/categories"), async () => {
+    needRole(await viewer(), CLIENT_ROLES, "manage categories");
     if (!name) throw new Error("Category name is required.");
     await db.category.create({ data: { name } });
   }, "Category added");
@@ -103,6 +107,7 @@ export async function renameCategory(form: FormData) {
   const id = str(form, "id")!;
   const name = str(form, "name");
   return run("/categories", async () => {
+    needRole(await viewer(), CLIENT_ROLES, "manage categories");
     if (!name) throw new Error("Category name is required.");
     await db.category.update({ where: { id }, data: { name } });
   }, "Category renamed");
@@ -111,6 +116,7 @@ export async function renameCategory(form: FormData) {
 export async function deleteCategory(form: FormData) {
   const id = str(form, "id")!;
   return run("/categories", async () => {
+    needRole(await viewer(), CLIENT_ROLES, "manage categories");
     await db.category.delete({ where: { id } });
   }, "Category deleted");
 }
@@ -138,6 +144,7 @@ export async function saveClient(form: FormData) {
   let savedId = id;
   const returnTo = id ? `/clients/${id}` : "/clients/new";
   try {
+    needRole(await viewer(), CLIENT_ROLES, "edit clients");
     if (!data.name) throw new Error("Client name is required.");
     const saved = id
       ? await db.client.update({ where: { id }, data })
@@ -152,6 +159,7 @@ export async function saveClient(form: FormData) {
 
 export async function deleteClient(form: FormData) {
   const id = str(form, "id")!;
+  if (!can.clients(await viewer())) redirect(withParam(`/clients/${id}`, "error", "Your role can't delete clients."));
   await db.client.delete({ where: { id } });
   revalidatePath("/", "layout");
   redirect(withParam("/clients", "msg", "Client deleted"));
@@ -184,73 +192,248 @@ function days(form: FormData, key: string, allowed: number[]) {
   return n !== null && allowed.includes(n) ? n : null;
 }
 
-export async function saveVendor(form: FormData) {
-  const id = str(form, "id");
-  const data = {
-    name: str(form, "name") ?? "",
-    type: (str(form, "type") ?? "BRAND") as VendorType,
-    categoryId: str(form, "categoryId"),
-    clientId: str(form, "clientId"),
-    mailboxId: str(form, "mailboxId"),
-    contactName: str(form, "contactName"),
-    emails: lines(form, "emails", true),
-    phones: lines(form, "phones"),
-    websites: lines(form, "websites"),
-    socials: lines(form, "socials"),
-    address: str(form, "address"),
-    description: str(form, "description"),
-  };
-  const status = (str(form, "status") ?? "UNTOUCHED") as LeadStatus;
-  let savedId = id;
-  const returnTo = id ? `/vendors/${id}?tab=details` : "/vendors/new";
+async function viewer() {
+  const v = await currentUser();
+  if (!v) redirect("/login");
+  return v;
+}
+
+const MARKETPLACE_SET = new Set<string>(MARKETPLACES);
+const marketplaces = (form: FormData) =>
+  [...new Set(form.getAll("marketplaces").filter((m): m is string => typeof m === "string" && MARKETPLACE_SET.has(m)))] as Marketplace[];
+
+async function categoryFrom(form: FormData) {
+  const newCategory = str(form, "newCategory");
+  if (!newCategory) return str(form, "categoryId");
+  return (await db.category.upsert({ where: { name: newCategory }, update: {}, create: { name: newCategory } })).id;
+}
+
+// Step 1, the hunter: name, type, marketplaces and referral.
+function huntData(form: FormData) {
+  const name = str(form, "name");
+  if (!name) throw new Error("Vendor name is required.");
+  const type = (VENDOR_TYPES.find((t) => t === str(form, "type")) ?? "BRAND") as VendorType;
+  return { name, type, marketplaces: marketplaces(form), referral: str(form, "referral") };
+}
+
+async function hunterFrom(form: FormData, v: Viewer) {
+  if (!can.assignHunter(v)) return v.id;
+  const id = str(form, "huntedById");
+  return id && (await db.user.findUnique({ where: { id } })) ? id : null;
+}
+
+export async function createVendor(form: FormData) {
+  const v = await viewer();
+  let savedId = "";
   try {
-    if (!data.name) throw new Error("Vendor name is required.");
-    const newCategory = str(form, "newCategory");
-    if (newCategory) {
-      const cat = await db.category.upsert({ where: { name: newCategory }, update: {}, create: { name: newCategory } });
-      data.categoryId = cat.id;
-    }
-    // A worker mailbox must belong to the vendor's client.
-    if (data.mailboxId) {
-      const mb = await db.mailbox.findUnique({ where: { id: data.mailboxId } });
-      if (!mb || mb.clientId !== data.clientId) data.mailboxId = null;
-    }
-    const viewer = await currentUser();
-    const edited = { lastEditedAt: new Date(), lastEditedById: viewer?.id ?? null };
-    if (id) {
-      const before = await db.vendor.findUniqueOrThrow({ where: { id }, select: { websites: true, country: true } });
-      await db.vendor.update({ where: { id }, data: { ...data, ...edited } });
-      await syncContactsWithForm(id, data.emails, data.phones, before.country);
-      // A new website is searched again for contacts.
-      if (mainWebsite(data.websites) && mainWebsite(data.websites) !== mainWebsite(before.websites)) await queueEnrichment([id]);
-      await wf.changeStatus(id, status, "Changed by hand");
-    } else {
-      // New vendors get the website and contact search on the next cron run.
-      savedId = (await db.vendor.create({ data: { ...data, ...edited, status, enrichmentStatus: "QUEUED" } })).id;
-    }
+    needRole(v, ["ADMIN", "MANAGER", "HUNTER"], "add vendors");
+    const data = huntData(form);
+    const huntedById = str(form, "huntedById") ? await hunterFrom(form, v) : v.id;
+    // New vendors get the website and contact search on the next cron run.
+    savedId = (await db.vendor.create({
+      data: {
+        ...data, categoryId: await categoryFrom(form), huntedById,
+        status: "UNTOUCHED", enrichmentStatus: "QUEUED", lastEditedAt: new Date(), lastEditedById: v.id,
+      },
+    })).id;
   } catch (err) {
-    redirect(withParam(returnTo, "error", err instanceof Error ? err.message : String(err)));
+    redirect(withParam(`/vendors/new?type=${str(form, "type") ?? "BRAND"}`, "error", err instanceof Error ? err.message : String(err)));
   }
   revalidatePath("/", "layout");
-  redirect(withParam(`/vendors/${savedId}`, "msg", "Vendor saved"));
+  redirect(withParam(`/vendors/${savedId}?tab=details`, "msg", "Vendor added. A researcher fills in the contacts next."));
+}
+
+export async function saveHuntDetails(form: FormData) {
+  const id = str(form, "id")!;
+  return run(`/vendors/${id}?tab=details`, async () => {
+    const v = await viewer();
+    needRole(v, ["ADMIN", "MANAGER", "HUNTER"], "edit the hunt details");
+    await vendorFor(v, id);
+    await db.vendor.update({
+      where: { id },
+      data: {
+        ...huntData(form),
+        categoryId: await categoryFrom(form),
+        ...(can.assignHunter(v) && form.has("huntedById") && { huntedById: await hunterFrom(form, v) }),
+        lastEditedAt: new Date(), lastEditedById: v.id,
+      },
+    });
+  }, "Hunt details saved");
+}
+
+// Step 2, the researcher: contacts, links and marketplace profiles. The first
+// save with any contact detail moves the vendor from UnTouched to In-Progress.
+export async function saveResearch(form: FormData) {
+  const id = str(form, "id")!;
+  return run(`/vendors/${id}?tab=contact`, async () => {
+    const v = await viewer();
+    needRole(v, RESEARCH_ROLES, "edit contacts and links");
+    const before = await vendorFor(v, id);
+    const data = {
+      contactName: str(form, "contactName"),
+      emails: lines(form, "emails", true),
+      phones: lines(form, "phones"),
+      websites: lines(form, "websites"),
+      facebook: str(form, "facebook"),
+      instagram: str(form, "instagram"),
+      tiktok: str(form, "tiktok"),
+      socials: lines(form, "socials"),
+      marketplaceProfiles: lines(form, "marketplaceProfiles"),
+      address: str(form, "address"),
+      description: str(form, "description"),
+    };
+    const hasContact = data.emails.length || data.phones.length || data.websites.length || data.facebook || data.instagram
+      || data.tiktok || data.socials.length || data.marketplaceProfiles.length;
+    await db.vendor.update({
+      where: { id },
+      data: { ...data, lastEditedAt: new Date(), lastEditedById: v.id, ...(hasContact && { researchedById: v.id, researchedAt: new Date() }) },
+    });
+    await syncContactsWithForm(id, data.emails, data.phones, before.country);
+    // A new website is searched again for contacts.
+    if (mainWebsite(data.websites) && mainWebsite(data.websites) !== mainWebsite(before.websites)) await queueEnrichment([id]);
+    if (hasContact && before.status === "UNTOUCHED") {
+      await wf.changeStatus(id, "IN_PROGRESS", "Contacts and links added", v.name);
+      return "Saved. The vendor is now In-Progress and ready for outreach.";
+    }
+  }, "Contacts and links saved");
+}
+
+// Step 3, outreach: which client the vendor is hunted for, and the mailbox to write from.
+export async function saveOutreachSetup(form: FormData) {
+  const id = str(form, "id")!;
+  return run(back(form, `/vendors/${id}?tab=lead`), async () => {
+    const v = await viewer();
+    needRole(v, OUTREACH_ROLES, "change the client or mailbox");
+    const clientId = str(form, "clientId");
+    let mailboxId = str(form, "mailboxId");
+    // A worker mailbox must belong to the vendor's client.
+    if (mailboxId) {
+      const mb = await db.mailbox.findUnique({ where: { id: mailboxId } });
+      if (!mb || mb.clientId !== clientId) mailboxId = null;
+    }
+    await db.vendor.update({ where: { id }, data: { clientId, mailboxId, lastEditedAt: new Date(), lastEditedById: v.id } });
+  }, "Client and mailbox saved");
 }
 
 export async function deleteVendor(form: FormData) {
   const id = str(form, "id")!;
-  const v = await db.vendor.delete({ where: { id } });
+  const v = await viewer();
+  if (!can.deleteVendor(v)) redirect(withParam(`/vendors/${id}`, "error", "Only admins and managers can delete vendors."));
+  const deleted = await db.vendor.delete({ where: { id } });
   revalidatePath("/", "layout");
-  redirect(withParam(`/vendors?type=${v.type}`, "msg", "Vendor deleted"));
+  redirect(withParam(`/vendors?type=${deleted.type}`, "msg", "Vendor deleted"));
 }
 
 export async function setVendorStatus(form: FormData) {
   const id = str(form, "id")!;
-  const status = str(form, "status") as LeadStatus;
+  const status = STATUSES.find((s) => s === str(form, "status"));
   return run(back(form, `/vendors/${id}`), async () => {
-    await wf.changeStatus(id, status, str(form, "reason") ?? undefined, str(form, "by"));
+    const v = await viewer();
+    needRole(v, OUTREACH_ROLES, "change the lead status");
+    if (!status) throw new Error("Pick a status.");
+    if (status === "APPROVED") throw new Error("Use Approve: it asks for the portal links, logins and documents first.");
+    await wf.changeStatus(id, status, str(form, "reason") ?? undefined, v.name);
   }, "Status updated");
 }
 
+// ---- approval ----
+
+// Vercel accepts request bodies up to 4.5 MB, so one upload holds up to 4 MB of files.
+const MAX_UPLOAD = 4 * 1024 * 1024;
+
+function portalRows(form: FormData) {
+  const urls = form.getAll("portalUrl").map(String);
+  const users = form.getAll("portalUsername").map(String);
+  const passwords = form.getAll("portalPassword").map(String);
+  return urls
+    .map((url, i) => ({ url: url.trim(), username: users[i]?.trim() || null, password: passwords[i] || null }))
+    .filter((r) => r.url || r.username || r.password);
+}
+
+function files(form: FormData) {
+  const list = form.getAll("documents").filter((f): f is File => f instanceof File && f.size > 0);
+  const total = list.reduce((n, f) => n + f.size, 0);
+  if (total > MAX_UPLOAD) throw new Error(`The files add up to ${(total / 1048576).toFixed(1)} MB. Upload at most 4 MB at a time; add the rest from the Approval tab afterwards.`);
+  return list;
+}
+
+async function storePortalsAndFiles(vendorId: string, v: Viewer, rows: ReturnType<typeof portalRows>, docs: File[]) {
+  const documents = await Promise.all(docs.map(async (f) => ({
+    vendorId, name: f.name.slice(0, 200) || "document", mimeType: f.type || "application/octet-stream",
+    size: f.size, data: Buffer.from(await f.arrayBuffer()), uploadedById: v.id,
+  })));
+  await db.$transaction([
+    ...rows.map((r) => db.vendorPortal.create({
+      data: { vendorId, url: r.url, username: r.username, passwordEnc: r.password ? encrypt(r.password) : null },
+    })),
+    ...documents.map((d) => db.vendorDocument.create({ data: d, select: { id: true } })),
+  ]);
+}
+
+// The approval pop-up: a vendor becomes Approved only once its portal link(s),
+// login and documents are saved. The hunter then sees them and works on products.
+export async function approveVendor(form: FormData) {
+  const id = str(form, "id")!;
+  return run(`/vendors/${id}?tab=approval`, async () => {
+    const v = await viewer();
+    needRole(v, OUTREACH_ROLES, "approve vendors");
+    const vendor = await vendorFor(v, id);
+    if (vendor.status === "APPROVED") throw new Error("This vendor is already approved.");
+    const rows = portalRows(form);
+    if (!rows.length || rows.some((r) => !r.url)) throw new Error("Add the portal link for every login row.");
+    if (!rows.some((r) => r.username && r.password)) throw new Error("Add the portal username and password.");
+    const docs = files(form);
+    if (!docs.length) throw new Error("Upload at least one document.");
+    await storePortalsAndFiles(id, v, rows, docs);
+    await db.vendor.update({ where: { id }, data: { approvedById: v.id, approvedAt: new Date() } });
+    await wf.changeStatus(id, "APPROVED", str(form, "note") ?? "Portal details and documents saved", v.name);
+    return "Vendor approved. The hunter can now see the portal details and documents and work on products.";
+  });
+}
+
+// More logins or files after approval.
+export async function addApprovalDetails(form: FormData) {
+  const id = str(form, "id")!;
+  return run(`/vendors/${id}?tab=approval`, async () => {
+    const v = await viewer();
+    needRole(v, OUTREACH_ROLES, "change portal details");
+    await vendorFor(v, id);
+    const rows = portalRows(form);
+    if (rows.some((r) => !r.url)) throw new Error("Add the portal link for every login row.");
+    const docs = files(form);
+    if (!rows.length && !docs.length) throw new Error("Add a portal or choose a file first.");
+    await storePortalsAndFiles(id, v, rows, docs);
+  }, "Saved");
+}
+
+export async function deletePortal(form: FormData) {
+  const id = str(form, "id")!;
+  const portal = await db.vendorPortal.findUniqueOrThrow({ where: { id } });
+  return run(`/vendors/${portal.vendorId}?tab=approval`, async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "change portal details");
+    await db.vendorPortal.delete({ where: { id } });
+  }, "Portal removed");
+}
+
+export async function deleteDocument(form: FormData) {
+  const id = str(form, "id")!;
+  const doc = await db.vendorDocument.findUniqueOrThrow({ where: { id }, select: { vendorId: true } });
+  return run(`/vendors/${doc.vendorId}?tab=approval`, async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "delete documents");
+    await db.vendorDocument.delete({ where: { id } });
+  }, "Document deleted");
+}
+
+
 // ---- products ----
+
+// Products belong to the hunter's own vendors, once a vendor is approved.
+async function productVendor(v: Viewer, vendorId: string) {
+  needRole(v, PRODUCT_ROLES, "work on products");
+  const vendor = await vendorFor(v, vendorId);
+  if (v.role === "HUNTER" && vendor.status !== "APPROVED") throw new Error("Products open once the vendor is approved.");
+  return vendor;
+}
 
 export async function saveProduct(form: FormData) {
   const vendorId = str(form, "vendorId");
@@ -261,6 +444,9 @@ export async function saveProduct(form: FormData) {
   let target = returnTo;
   return run(returnTo, async () => {
     if (!vendorId) throw new Error("Choose the vendor that sells this product.");
+    const v = await viewer();
+    await productVendor(v, vendorId);
+    if (id) await productVendor(v, (await db.product.findUniqueOrThrow({ where: { id } })).vendorId);
     const asin = str(form, "asin")?.toUpperCase();
     if (!asin) throw new Error("ASIN is required.");
     const aPlus = str(form, "aPlus");
@@ -293,6 +479,12 @@ export async function saveProduct(form: FormData) {
 
 export async function deleteProduct(form: FormData) {
   const id = str(form, "id")!;
+  const existing = await db.product.findUniqueOrThrow({ where: { id } });
+  try {
+    await productVendor(await viewer(), existing.vendorId);
+  } catch (err) {
+    redirect(withParam(back(form, `/vendors/${existing.vendorId}?tab=products`), "error", (err as Error).message));
+  }
   const p = await db.product.delete({ where: { id } });
   revalidatePath("/", "layout");
   redirect(withParam(back(form, `/vendors/${p.vendorId}?tab=products`), "msg", "Product deleted"));
@@ -303,6 +495,9 @@ export async function deleteProduct(form: FormData) {
 export async function addActivity(form: FormData) {
   const vendorId = str(form, "vendorId")!;
   return run(`/vendors/${vendorId}?tab=lead`, async () => {
+    const v = await viewer();
+    needRole(v, OUTREACH_ROLES, "log calls and activity");
+    await vendorFor(v, vendorId);
     const summary = str(form, "summary");
     if (!summary) throw new Error("Write a short summary of the activity.");
     const date = str(form, "date");
@@ -312,7 +507,7 @@ export async function addActivity(form: FormData) {
         type: (str(form, "type") ?? "CALL") as ActivityType,
         summary,
         details: str(form, "details"),
-        by: str(form, "by"),
+        by: str(form, "by") ?? v.name,
         // A picked day is stored at midday UTC so it shows as that day in any time zone.
         date: date ? new Date(`${date}T12:00:00Z`) : new Date(),
       },
@@ -322,6 +517,10 @@ export async function addActivity(form: FormData) {
 
 export async function deleteActivity(form: FormData) {
   const id = str(form, "id")!;
+  const existing = await db.activity.findUniqueOrThrow({ where: { id } });
+  if (!OUTREACH_ROLES.includes((await viewer()).role) || existing.type === "STATUS") {
+    redirect(withParam(`/vendors/${existing.vendorId}?tab=lead`, "error", "This entry can't be deleted."));
+  }
   const a = await db.activity.delete({ where: { id } });
   revalidatePath("/", "layout");
   redirect(withParam(`/vendors/${a.vendorId}?tab=lead`, "msg", "Activity deleted"));
@@ -333,7 +532,10 @@ export async function savePurchaseItem(form: FormData) {
   const vendorId = str(form, "vendorId")!;
   const id = str(form, "id");
   return run(`/vendors/${vendorId}?tab=purchasing`, async () => {
-    const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
+    const v = await viewer();
+    needRole(v, PRODUCT_ROLES, "edit the purchasing plan");
+    const vendor = await vendorFor(v, vendorId);
+    if (id && (await db.purchaseItem.findUniqueOrThrow({ where: { id } })).vendorId !== vendorId) throw new Error("That line belongs to another vendor.");
     if (vendor.status !== "APPROVED") throw new Error("A purchasing plan is only available for Approved vendors.");
     const asin = str(form, "asin")?.toUpperCase();
     const costPrice = num(form, "costPrice");
@@ -357,6 +559,14 @@ export async function savePurchaseItem(form: FormData) {
 
 export async function deletePurchaseItem(form: FormData) {
   const id = str(form, "id")!;
+  const existing = await db.purchaseItem.findUniqueOrThrow({ where: { id } });
+  try {
+    const v = await viewer();
+    needRole(v, PRODUCT_ROLES, "edit the purchasing plan");
+    await vendorFor(v, existing.vendorId);
+  } catch (err) {
+    redirect(withParam(`/vendors/${existing.vendorId}?tab=purchasing`, "error", (err as Error).message));
+  }
   const item = await db.purchaseItem.delete({ where: { id } });
   revalidatePath("/", "layout");
   redirect(withParam(`/vendors/${item.vendorId}?tab=purchasing`, "msg", "Line deleted"));
@@ -367,6 +577,7 @@ export async function deletePurchaseItem(form: FormData) {
 export async function writeDraft(form: FormData) {
   const id = str(form, "vendorId")!;
   return run(back(form, `/vendors/${id}`), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "write emails");
     await wf.writeOutreachDraft(id);
   }, "Outreach draft written");
 }
@@ -374,12 +585,14 @@ export async function writeDraft(form: FormData) {
 export async function writeFollowUp(form: FormData) {
   const id = str(form, "vendorId")!;
   return run(back(form, `/vendors/${id}`), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "write emails");
     await wf.writeFollowUpDraft(id);
   }, "Follow-up draft written");
 }
 
 export async function writeAllFollowUps(form: FormData) {
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "write emails");
     const due = await db.vendor.findMany({ where: wf.followUpDueWhere(), select: { id: true } });
     const failures: string[] = [];
     for (const v of due) {
@@ -394,6 +607,7 @@ export async function writeAllFollowUps(form: FormData) {
 export async function saveDraft(form: FormData) {
   const id = str(form, "id")!;
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "edit emails");
     await wf.updateDraft(id, {
       toAddress: str(form, "toAddress") ?? "",
       subject: str(form, "subject") ?? "",
@@ -405,6 +619,7 @@ export async function saveDraft(form: FormData) {
 export async function sendDraft(form: FormData) {
   const id = str(form, "id")!;
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "send emails");
     if (form.get("body") !== null) {
       await wf.updateDraft(id, {
         toAddress: str(form, "toAddress") ?? "",
@@ -419,6 +634,7 @@ export async function sendDraft(form: FormData) {
 export async function deleteDraft(form: FormData) {
   const id = str(form, "id")!;
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "delete emails");
     await wf.deleteDraft(id);
   }, "Draft deleted");
 }
@@ -426,6 +642,7 @@ export async function deleteDraft(form: FormData) {
 export async function simulateReply(form: FormData) {
   const id = str(form, "vendorId")!;
   return run(back(form, `/vendors/${id}`), async () => {
+    needRole(await viewer(), OUTREACH_ROLES, "do this");
     await wf.simulateReply(id);
   }, "Simulated reply received");
 }
@@ -437,6 +654,7 @@ export async function addMailbox(form: FormData) {
   const provider = (str(form, "provider") ?? "DEMO") as MailProvider;
   const password = str(form, "password");
   return run(back(form, `/clients/${clientId}`), async () => {
+    needRole(await viewer(), MAILBOX_ROLES, "connect mailboxes");
     const address = str(form, "address")?.toLowerCase();
     if (!address) throw new Error("Mailbox address is required.");
     const mailbox = await db.mailbox.create({
@@ -471,6 +689,7 @@ export async function addMailbox(form: FormData) {
 
 export async function deleteMailbox(form: FormData) {
   const id = str(form, "id")!;
+  if (!can.mailboxes(await viewer())) redirect(withParam("/clients", "error", "Your role can't remove mailboxes."));
   const mb = await db.mailbox.delete({ where: { id } });
   revalidatePath("/", "layout");
   redirect(withParam(`/clients/${mb.clientId}`, "msg", "Mailbox removed"));
@@ -478,6 +697,7 @@ export async function deleteMailbox(form: FormData) {
 
 export async function syncAll(form: FormData) {
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), MAILBOX_ROLES, "sync mailboxes");
     const results = await wf.syncAllMailboxes();
     if (!results.length) return "No real mailboxes connected yet";
     const imported = results.reduce((n, r) => n + (r.imported ?? 0), 0);
@@ -490,6 +710,7 @@ export async function syncAll(form: FormData) {
 export async function syncMailbox(form: FormData) {
   const id = str(form, "id")!;
   return run(back(form, "/"), async () => {
+    needRole(await viewer(), MAILBOX_ROLES, "sync mailboxes");
     const { imported } = await wf.syncMailbox(id);
     return `Synced, ${imported} new message${imported === 1 ? "" : "s"}`;
   });

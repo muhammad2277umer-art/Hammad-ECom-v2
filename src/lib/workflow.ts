@@ -150,7 +150,7 @@ export async function deleteDraft(id: string) {
   await db.emailMessage.delete({ where: { id } });
 }
 
-// Sent mail to a vendor moves an UnTouched vendor to Emailed.
+// Sent mail to a vendor moves an UnTouched or In-Progress vendor to Emailed.
 async function applySent(vendorId: string, date: Date) {
   const vendor = await db.vendor.findUnique({ where: { id: vendorId } });
   if (!vendor) return;
@@ -161,7 +161,7 @@ async function applySent(vendorId: string, date: Date) {
       lastEmailedAt: !vendor.lastEmailedAt || vendor.lastEmailedAt < date ? date : undefined,
     },
   });
-  if (vendor.status === "UNTOUCHED") await changeStatus(vendorId, "EMAILED", "Outreach email sent");
+  if (vendor.status === "UNTOUCHED" || vendor.status === "IN_PROGRESS") await changeStatus(vendorId, "EMAILED", "Outreach email sent");
 }
 
 // A reply from an Emailed vendor moves it to Follow Up.

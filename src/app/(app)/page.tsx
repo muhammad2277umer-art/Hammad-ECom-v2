@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { syncAll, writeAllFollowUps, writeFollowUp } from "@/app/actions";
+import { can, vendorScope } from "@/lib/access";
 import { db } from "@/lib/db";
+import { currentUser, type Viewer } from "@/lib/session";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
 import { followUpDueWhere } from "@/lib/workflow";
 import { MessageList } from "@/components/messages";
@@ -11,6 +13,7 @@ import { Card, Flash, PageHeader, Stat, StatusBadge, btnPrimary, btnSecondary, f
 export const dynamic = "force-dynamic";
 
 const TONES: Record<string, string> = {
+  IN_PROGRESS: "text-violet-700",
   EMAILED: "text-blue-700",
   FOLLOW_UP: "text-amber-700",
   APPROVED: "text-emerald-700",
@@ -19,9 +22,12 @@ const TONES: Record<string, string> = {
 
 export default async function Dashboard({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
+  const viewer = (await currentUser())!;
+  const scope = vendorScope(viewer);
+  const outreach = can.outreach(viewer);
   const [byStatus, byType, pendingDrafts, due, clientCount, recentDrafts, recentReplies] = await Promise.all([
-    db.vendor.groupBy({ by: ["status"], _count: true }),
-    db.vendor.groupBy({ by: ["type"], _count: true }),
+    db.vendor.groupBy({ by: ["status"], where: scope, _count: true }),
+    db.vendor.groupBy({ by: ["type"], where: scope, _count: true }),
     db.emailMessage.count({ where: { folder: "DRAFT" } }),
     db.vendor.findMany({
       where: followUpDueWhere(),
@@ -50,31 +56,32 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
       <WelcomeBanner />
       <PageHeader
         title="Dashboard"
-        subtitle={`${total} hunted vendors across ${clientCount} clients`}
+        subtitle={viewer.role === "HUNTER" ? `${total} vendors hunted by you` : `${total} hunted vendors across ${clientCount} clients`}
         actions={
-          <form action={syncAll}>
+          outreach && <form action={syncAll}>
             <input type="hidden" name="returnTo" value="/" />
             <button className={btnSecondary}>Sync all mailboxes</button>
           </form>
         }
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
-      <OutreachDashboard />
-      <h2 className="mb-3 text-sm font-semibold text-slate-700">Vendors and client mailboxes</h2>
+      <Queue viewer={viewer} />
+      {outreach && <OutreachDashboard />}
+      <h2 className="mb-3 text-sm font-semibold text-slate-700">{outreach ? "Vendors and client mailboxes" : "Vendors"}</h2>
 
       <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
         {VENDOR_TYPES.map((t) => (
           <Stat key={t} label={VENDOR_PLURAL[t]} value={byType.find((x) => x.type === t)?._count ?? 0} href={`/vendors?type=${t}`} />
         ))}
-        <Stat label="Pending drafts" value={pendingDrafts} tone="text-amber-700" />
+        {outreach && <Stat label="Pending drafts" value={pendingDrafts} tone="text-amber-700" />}
       </div>
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {STATUSES.map((s) => (
-          <Stat key={s} label={STATUS_LABELS[s]} value={counts[s] ?? 0} tone={TONES[s]} />
+          <Stat key={s} label={STATUS_LABELS[s]} value={counts[s] ?? 0} tone={TONES[s]} href={`/vendors?status=${s}`} />
         ))}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      {outreach && <div className="grid gap-6 lg:grid-cols-2">
         <Card
           title={`Follow-ups due (${due.length})`}
           actions={
@@ -131,7 +138,45 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
         <Card title="Latest vendor replies">
           <MessageList messages={recentReplies} returnTo="/" showMailbox empty="No replies yet." />
         </Card>
-      </div>
+      </div>}
     </div>
+  );
+}
+
+// Each role's next vendors: hunters their approved vendors, researchers the
+// untouched ones, outreach the ones in progress.
+const QUEUES = {
+  HUNTER: { title: "Approved: ready for products", status: "APPROVED", tab: "products", empty: "None of your vendors is approved yet." },
+  RESEARCHER: { title: "Waiting for contacts and links", status: "UNTOUCHED", tab: "contact", empty: "Nothing waiting. Every vendor has been researched." },
+  AGENT: { title: "In-Progress: ready for outreach", status: "IN_PROGRESS", tab: "lead", empty: "No vendors in progress right now." },
+} as const;
+
+async function Queue({ viewer }: { viewer: Viewer }) {
+  if (!(viewer.role in QUEUES)) return null;
+  const q = QUEUES[viewer.role as keyof typeof QUEUES];
+  const where = { ...vendorScope(viewer), status: q.status };
+  const [vendors, count] = await Promise.all([
+    db.vendor.findMany({
+      where,
+      include: { huntedBy: { select: { name: true } } },
+      orderBy: q.status === "APPROVED" ? { approvedAt: { sort: "desc", nulls: "last" } } : { createdAt: "asc" },
+      take: 10,
+    }),
+    db.vendor.count({ where }),
+  ]);
+  return (
+    <Card title={`${q.title} (${count})`} actions={count > 10 && <Link href={`/vendors?status=${q.status}`} className={btnSecondary}>See all</Link>} className="mb-6">
+      {vendors.length ? (
+        <ul className="divide-y divide-slate-100 text-sm">
+          {vendors.map((v) => (
+            <li key={v.id} className="flex flex-wrap items-center gap-3 py-2">
+              <Link href={`/vendors/${v.id}?tab=${q.tab}`} className="font-medium text-indigo-700 hover:underline">{v.name}</Link>
+              <span className="text-xs text-slate-500">{VENDOR_LABELS[v.type]}{v.huntedBy && viewer.role !== "HUNTER" ? ` · hunted by ${v.huntedBy.name}` : ""}</span>
+              <span className="ml-auto text-xs text-slate-400">{fmtDate(q.status === "APPROVED" ? v.approvedAt : v.createdAt)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-slate-500">{q.empty}</p>}
+    </Card>
   );
 }

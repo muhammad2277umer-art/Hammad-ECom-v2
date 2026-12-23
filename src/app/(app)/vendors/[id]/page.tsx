@@ -1,21 +1,25 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
-  addActivity, deleteActivity, deleteProduct, deletePurchaseItem, deleteVendor, savePurchaseItem,
-  setVendorStatus, simulateReply, writeDraft, writeFollowUp,
+  addActivity, deleteActivity, deleteDocument, deletePortal, deleteProduct, deletePurchaseItem, deleteVendor,
+  savePurchaseItem, setVendorStatus, simulateReply, writeDraft, writeFollowUp,
 } from "@/app/actions";
+import { can, pageVendorGuard, seesApproval } from "@/lib/access";
+import { decrypt } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import {
-  ACTIVITY_LABELS, FOLLOW_UP_AFTER_DAYS, MANUAL_ACTIVITY_TYPES, MARKETPLACE_LABELS, PURCHASE_UNITS,
-  STATUSES, STATUS_LABELS, VENDOR_LABELS,
+  ACTIVITY_LABELS, FOLLOW_UP_AFTER_DAYS, MANUAL_ACTIVITY_TYPES, MANUAL_STATUSES, MARKETPLACE_LABELS, PURCHASE_UNITS,
+  STATUS_LABELS, VENDOR_LABELS,
 } from "@/lib/constants";
+import { currentUser, type Viewer } from "@/lib/session";
 import { isFollowUpDue } from "@/lib/workflow";
+import { ApproveDialog } from "@/components/approve-dialog";
 import { MessageList } from "@/components/messages";
 import { ProductForm } from "@/components/product-form";
-import { VendorForm } from "@/components/vendor-form";
+import { HuntForm, OutreachSetupForm, ResearchForm } from "@/components/vendor-form";
 import { OutreachStatusBadge, VendorOutreach } from "@/components/vendor-outreach";
 import {
-  Card, ExtLink, Field, Flash, PageHeader, StatusBadge, btnDanger, btnPrimary, btnSecondary, btnSuccess,
+  Card, ExtLink, Field, Flash, PageHeader, StatusBadge, btnDanger, btnPrimary, btnSecondary,
   fmtDateTime, input, money, numFmt, one, type SearchParams,
 } from "@/components/ui";
 
@@ -23,16 +27,27 @@ export const dynamic = "force-dynamic";
 // "Write AI drafts" keeps working after the page answers; hot brands can take a few minutes.
 export const maxDuration = 300;
 
-const TABS = [
-  { key: "outreach", label: "Outreach" },
-  { key: "products", label: "Products" },
-  { key: "contact", label: "Contact" },
-  { key: "lead", label: "Lead Status" },
-  { key: "purchasing", label: "Purchasing Plan" },
-  { key: "emails", label: "Emails" },
-  { key: "details", label: "Edit details" },
-] as const;
-type Tab = (typeof TABS)[number]["key"];
+type Shown = (v: Viewer, vendor: { huntedById: string | null }) => boolean;
+const always: Shown = () => true;
+const ALL_TABS = [
+  { key: "details", label: "Hunt details", shown: always },
+  { key: "contact", label: "Contact & links", shown: always },
+  { key: "lead", label: "Calls & status", shown: always },
+  { key: "approval", label: "Approval", shown: seesApproval as Shown },
+  { key: "products", label: "Products", shown: (v) => can.products(v) },
+  { key: "purchasing", label: "Purchasing Plan", shown: (v) => can.products(v) },
+  { key: "outreach", label: "Outreach", shown: (v) => can.outreach(v) },
+  { key: "emails", label: "Emails", shown: (v) => can.outreach(v) },
+] as const satisfies readonly { key: string; label: string; shown: Shown }[];
+type Tab = (typeof ALL_TABS)[number]["key"];
+
+// Each role opens a vendor on the tab where their step happens.
+function defaultTab(v: Viewer, approved: boolean): Tab {
+  if (v.role === "HUNTER") return approved ? "products" : "details";
+  if (v.role === "RESEARCHER") return "contact";
+  if (v.role === "AGENT") return "lead";
+  return "details";
+}
 
 const th = "px-3 py-2 font-medium";
 const td = "px-3 py-2 align-top";
@@ -48,9 +63,15 @@ function Hidden({ name, value }: { name: string; value: string }) {
 export default async function VendorPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: SearchParams }) {
   const { id } = await params;
   const sp = await searchParams;
+  const viewer = (await currentUser())!;
   const vendor = await db.vendor.findUnique({
     where: { id },
     include: {
+      huntedBy: { select: { name: true } },
+      researchedBy: { select: { name: true } },
+      approvedBy: { select: { name: true } },
+      portals: { orderBy: { createdAt: "asc" } },
+      documents: { select: { id: true, name: true, size: true, createdAt: true, uploadedBy: { select: { name: true } } }, orderBy: { createdAt: "asc" } },
       category: true,
       client: { include: { mailboxes: true } },
       mailbox: true,
@@ -61,7 +82,11 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
     },
   });
   if (!vendor) notFound();
-  const tab = (TABS.find((t) => t.key === one(sp.tab))?.key ?? "products") as Tab;
+  pageVendorGuard(viewer, vendor);
+  const TABS = ALL_TABS.filter((t) => t.shown(viewer, vendor));
+  const tab = (TABS.find((t) => t.key === one(sp.tab))?.key ?? defaultTab(viewer, vendor.status === "APPROVED")) as Tab;
+  const outreach = can.outreach(viewer);
+  const productsLocked = viewer.role === "HUNTER" && vendor.status !== "APPROVED";
 
   const drafts = vendor.emailMessages.filter((e) => e.folder === "DRAFT");
   const sent = vendor.emailMessages.filter((e) => e.folder === "SENT");
@@ -92,6 +117,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
     lead: vendor.activities.length + sent.length + inbox.length,
     purchasing: vendor.purchaseItems.length,
     emails: drafts.length,
+    approval: vendor.portals.length + vendor.documents.length,
   };
   const here = (t: Tab) => `/vendors/${vendor.id}?tab=${t}`;
 
@@ -122,7 +148,9 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
         subtitle={
           <>
             <Link href={`/vendors?type=${vendor.type}`} className="hover:underline">{VENDOR_LABELS[vendor.type]}</Link>
-            {" · "}{vendor.category?.name ?? "No category"} · hunted for{" "}
+            {" · "}{vendor.category?.name ?? "No category"}
+            {vendor.marketplaces.length > 0 && <> · {vendor.marketplaces.map((m) => MARKETPLACE_LABELS[m]).join(", ")}</>}
+            {" · "}hunted by {vendor.huntedBy?.name ?? "nobody yet"} · for{" "}
             {vendor.client ? (
               <Link href={`/clients/${vendor.client.id}`} className="text-indigo-600 hover:underline">
                 {vendor.client.name} ({MARKETPLACE_LABELS[vendor.client.marketplace]})
@@ -135,7 +163,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
 
-      <Card className="mb-6">
+      {outreach && <Card className="mb-6">
         <div className="flex flex-wrap items-start gap-2">
           <form action={writeDraft}>
             <Hidden name="vendorId" value={vendor.id} />
@@ -147,16 +175,13 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
             <Hidden name="returnTo" value={here("emails")} />
             <button className={btnPrimary} disabled={!followUpDue}>Write follow-up draft</button>
           </form>
-          {(["APPROVED", "REJECTED"] as const).map((s) => (
-            <form key={s} action={setVendorStatus}>
-              <Hidden name="id" value={vendor.id} />
-              <Hidden name="status" value={s} />
-              <Hidden name="returnTo" value={here(s === "APPROVED" ? "purchasing" : tab)} />
-              <button className={s === "APPROVED" ? btnSuccess : btnDanger} disabled={vendor.status === s}>
-                Mark {s === "APPROVED" ? "Approved" : "Rejected"}
-              </button>
-            </form>
-          ))}
+          {!approved && <ApproveDialog vendorId={vendor.id} vendorName={vendor.name} />}
+          <form action={setVendorStatus}>
+            <Hidden name="id" value={vendor.id} />
+            <Hidden name="status" value="REJECTED" />
+            <Hidden name="returnTo" value={here(tab)} />
+            <button className={btnDanger} disabled={vendor.status === "REJECTED"}>Mark Rejected</button>
+          </form>
           {mailbox?.provider === "DEMO" && sent.length > 0 && (
             <form action={simulateReply}>
               <Hidden name="vendorId" value={vendor.id} />
@@ -170,7 +195,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
           {followUpHint && <p>Follow-up: {followUpHint}</p>}
           {mailbox && !draftBlocker && <p>Drafts go to {vendor.emails[0]} from {mailbox.address}.</p>}
         </div>
-      </Card>
+      </Card>}
 
       <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200">
         {TABS.map((t) => (
@@ -187,7 +212,15 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
         ))}
       </nav>
 
-      {tab === "products" && (
+      {tab === "products" && productsLocked && (
+        <Card>
+          <p className="text-sm text-slate-600">
+            Products open once outreach approves this vendor. It&apos;s currently <strong>{STATUS_LABELS[vendor.status]}</strong>.
+          </p>
+        </Card>
+      )}
+
+      {tab === "products" && !productsLocked && (
         <div className="space-y-6">
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
             <table className="w-full min-w-[1300px] text-sm">
@@ -243,13 +276,19 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
 
       {tab === "contact" && (
         <div className="grid gap-6 md:grid-cols-2">
+          {can.research(viewer) && (
+            <Card title="Contacts and links" className="md:col-span-2">
+              <ResearchForm vendor={vendor} />
+            </Card>
+          )}
           {([
             ["Emails", vendor.emails, (v: string) => <a href={`mailto:${v}`} className="text-indigo-600 hover:underline">{v}</a>],
             ["Contact numbers", vendor.phones, (v: string) => <a href={`tel:${v.replace(/[^\d+]/g, "")}`} className="text-indigo-600 hover:underline">{v}</a>],
             ["Website links", vendor.websites, (v: string) => <ExtLink href={v} />],
-            ["Social media links", vendor.socials, (v: string) => <ExtLink href={v} />],
+            ["Social media links", [vendor.facebook, vendor.instagram, vendor.tiktok, ...vendor.socials].filter((x): x is string => !!x), (v: string) => <ExtLink href={v} />],
+            ["Marketplace profiles", vendor.marketplaceProfiles, (v: string) => <ExtLink href={v} />],
           ] as const).map(([title, values, render]) => (
-            <Card key={title} title={title} actions={<Link href={here("details")} className={btnSecondary}>Edit</Link>}>
+            <Card key={title} title={title}>
               {values.length ? (
                 <ul className="space-y-1 text-sm">{values.map((v, i) => <li key={i} className="break-all">{render(v)}{title === "Emails" && i === 0 && values.length > 1 && <span className="ml-2 text-xs text-slate-400">outreach</span>}</li>)}</ul>
               ) : (
@@ -262,6 +301,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
               <div><dt className="text-xs text-slate-500">Contact person</dt><dd>{vendor.contactName ?? "Not set"}</dd></div>
               <div><dt className="text-xs text-slate-500">Physical address</dt><dd>{vendor.address ?? "Not set"}</dd></div>
               <div><dt className="text-xs text-slate-500">Added</dt><dd>{fmtDateTime(vendor.createdAt)}</dd></div>
+              <div><dt className="text-xs text-slate-500">Researched by</dt><dd>{vendor.researchedBy?.name ?? "Not yet"}{vendor.researchedAt && <span className="text-slate-400"> · {fmtDateTime(vendor.researchedAt)}</span>}</dd></div>
             </dl>
             {vendor.description && <p className="mt-3 whitespace-pre-wrap text-sm text-slate-600">{vendor.description}</p>}
           </Card>
@@ -270,8 +310,8 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
 
       {tab === "lead" && (
         <div className="space-y-6">
-          <div className="grid gap-6 lg:grid-cols-3">
-            <Card title="Log an activity" className="lg:col-span-2">
+          {outreach && <div className="grid gap-6 lg:grid-cols-3">
+            <Card title="Call discussion" className="lg:col-span-2">
               <form action={addActivity} className="space-y-3">
                 <Hidden name="vendorId" value={vendor.id} />
                 <div className="grid gap-3 sm:grid-cols-3">
@@ -281,32 +321,37 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
                     </select>
                   </Field>
                   <Field label="Date (blank = now)"><input name="date" type="date" className={input} /></Field>
-                  <Field label="By"><input name="by" placeholder="Team member" className={input} /></Field>
+                  <Field label="By"><input name="by" placeholder={viewer.name} className={input} /></Field>
                 </div>
-                <Field label="Summary *"><input name="summary" required placeholder="e.g. Called Tom, asked for price list" className={input} /></Field>
-                <Field label="Notes"><textarea name="details" rows={2} className={input} /></Field>
-                <button className={btnPrimary}>Log activity</button>
+                <Field label="Summary *"><input name="summary" required placeholder="e.g. Call with Tom about wholesale terms" className={input} /></Field>
+                <Field label="What was discussed"><textarea name="details" rows={5} placeholder="Pricing, MOQ, payment terms, next steps…" className={input} /></Field>
+                <button className={btnPrimary}>Save call notes</button>
               </form>
             </Card>
+            <div className="space-y-6">
             <Card title="Lead status">
               <div className="mb-3"><StatusBadge status={vendor.status} /></div>
               <form action={setVendorStatus} className="space-y-2">
                 <Hidden name="id" value={vendor.id} />
                 <Hidden name="returnTo" value={here("lead")} />
-                <select name="status" defaultValue={vendor.status} className={input}>
-                  {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
+                <select name="status" defaultValue={vendor.status === "APPROVED" ? undefined : vendor.status} className={input}>
+                  {MANUAL_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABELS[s]}</option>)}
                 </select>
                 <input name="reason" placeholder="Reason (optional)" className={input} />
-                <input name="by" placeholder="By (optional)" className={input} />
                 <button className={btnSecondary}>Change status</button>
               </form>
+              {!approved && <p className="mt-2 text-xs text-slate-500">To approve, use Approve at the top: it asks for the portal links, login and documents.</p>}
               <dl className="mt-4 space-y-1 text-xs text-slate-500">
                 {vendor.firstEmailedAt && <div>First emailed {fmtDateTime(vendor.firstEmailedAt)}</div>}
                 {vendor.lastEmailedAt && <div>Last emailed {fmtDateTime(vendor.lastEmailedAt)}</div>}
                 {vendor.repliedAt && <div>Replied {fmtDateTime(vendor.repliedAt)}</div>}
               </dl>
             </Card>
-          </div>
+            <Card title="Client and mailbox">
+              <OutreachSetupForm vendor={vendor} clients={await clientsWithMailboxes()} returnTo={here("lead")} />
+            </Card>
+            </div>
+          </div>}
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
             <table className="w-full min-w-[760px] text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500">
@@ -321,8 +366,8 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
                     <td className={`${td} whitespace-pre-wrap text-slate-600`}>{h.details}</td>
                     <td className={`${td} text-slate-500`}>{h.by}</td>
                     <td className={td}>
-                      {h.activityId ? (
-                        <form action={deleteActivity}><Hidden name="id" value={h.activityId} /><button className="text-xs text-rose-600 hover:underline">Delete</button></form>
+                      {!outreach ? null : h.activityId ? (
+                        h.type !== ACTIVITY_LABELS.STATUS && <form action={deleteActivity}><Hidden name="id" value={h.activityId} /><button className="text-xs text-rose-600 hover:underline">Delete</button></form>
                       ) : (
                         <Link href={here("emails")} className="text-xs text-indigo-600 hover:underline">Open</Link>
                       )}
@@ -345,12 +390,6 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
             {vendor.purchaseItems.length > 0 && (
               <p className="mt-2 text-sm text-slate-500">{vendor.purchaseItems.length} saved line(s) will show again when it&apos;s approved.</p>
             )}
-            <form action={setVendorStatus} className="mt-4">
-              <Hidden name="id" value={vendor.id} />
-              <Hidden name="status" value="APPROVED" />
-              <Hidden name="returnTo" value={here("purchasing")} />
-              <button className={btnSuccess}>Mark Approved</button>
-            </form>
           </Card>
         ) : (
           <div className="space-y-6">
@@ -447,26 +486,114 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
         </div>
       )}
 
-      {tab === "details" && <EditDetails vendorId={vendor.id} />}
+      {tab === "approval" && (
+        <div className="space-y-6">
+          {!approved && (
+            <Card>
+              <p className="text-sm text-slate-600">
+                Not approved yet. When outreach approves this vendor, the portal links, logins and documents appear here
+                {viewer.role === "HUNTER" ? " for you to start on the products." : "."}
+              </p>
+              {outreach && <div className="mt-3"><ApproveDialog vendorId={vendor.id} vendorName={vendor.name} /></div>}
+            </Card>
+          )}
+          {(approved || vendor.portals.length > 0 || vendor.documents.length > 0) && (
+            <>
+              {approved && (
+                <p className="text-sm text-slate-600">
+                  Approved{vendor.approvedBy ? ` by ${vendor.approvedBy.name}` : ""}{vendor.approvedAt ? ` on ${fmtDateTime(vendor.approvedAt)}` : ""}.
+                </p>
+              )}
+              <Card title="Portals and logins" actions={outreach && <ApproveDialog vendorId={vendor.id} vendorName={vendor.name} mode="add" />}>
+                {vendor.portals.length ? (
+                  <table className="w-full text-sm">
+                    <thead className="text-left text-xs text-slate-500">
+                      <tr><th className="pb-2">Portal</th><th className="pb-2">Username</th><th className="pb-2">Password</th><th /></tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {vendor.portals.map((p) => (
+                        <tr key={p.id}>
+                          <td className="max-w-[320px] break-all py-2 pr-3"><ExtLink href={p.url} /></td>
+                          <td className="py-2 pr-3 font-mono text-xs">{p.username ?? <span className="text-slate-400">-</span>}</td>
+                          <td className="py-2 pr-3">
+                            {p.passwordEnc ? (
+                              <details>
+                                <summary className="cursor-pointer text-xs text-indigo-600">Show password</summary>
+                                <span className="font-mono text-xs">{reveal(p.passwordEnc)}</span>
+                              </details>
+                            ) : <span className="text-slate-400">-</span>}
+                          </td>
+                          <td className="py-2 text-right">
+                            {outreach && <form action={deletePortal}><Hidden name="id" value={p.id} /><button className="text-xs text-rose-600 hover:underline">Remove</button></form>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : <p className="text-sm text-slate-500">No portals saved.</p>}
+              </Card>
+              <Card title="Documents">
+                {vendor.documents.length ? (
+                  <ul className="divide-y divide-slate-100 text-sm">
+                    {vendor.documents.map((d) => (
+                      <li key={d.id} className="flex flex-wrap items-center gap-3 py-2">
+                        <a href={`/api/documents/${d.id}`} className="font-medium text-indigo-600 hover:underline">{d.name}</a>
+                        <span className="text-xs text-slate-400">{fileSize(d.size)} · {fmtDateTime(d.createdAt)}{d.uploadedBy ? ` · ${d.uploadedBy.name}` : ""}</span>
+                        {outreach && (
+                          <form action={deleteDocument} className="ml-auto"><Hidden name="id" value={d.id} /><button className="text-xs text-rose-600 hover:underline">Delete</button></form>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="text-sm text-slate-500">No documents uploaded.</p>}
+              </Card>
+            </>
+          )}
+        </div>
+      )}
+
+      {tab === "details" && <EditDetails vendorId={vendor.id} viewer={viewer} />}
       {tab === "outreach" && <VendorOutreach vendorId={vendor.id} />}
     </div>
   );
 }
 
-async function EditDetails({ vendorId }: { vendorId: string }) {
-  const [vendor, clients, categories] = await Promise.all([
+function reveal(enc: string) {
+  try {
+    return decrypt(enc);
+  } catch {
+    return "(can't be read: APP_SECRET changed)";
+  }
+}
+
+function fileSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1048576).toFixed(1)} MB`;
+}
+
+function clientsWithMailboxes() {
+  return db.client.findMany({ include: { mailboxes: true }, orderBy: { name: "asc" } });
+}
+
+async function EditDetails({ vendorId, viewer }: { vendorId: string; viewer: Viewer }) {
+  const [vendor, categories, hunters] = await Promise.all([
     db.vendor.findUniqueOrThrow({ where: { id: vendorId } }),
-    db.client.findMany({ include: { mailboxes: true }, orderBy: { name: "asc" } }),
     db.category.findMany({ orderBy: { name: "asc" } }),
+    can.assignHunter(viewer)
+      ? db.user.findMany({ where: { isActive: true, role: { in: ["HUNTER", "ADMIN", "MANAGER"] } }, select: { id: true, name: true }, orderBy: { name: "asc" } })
+      : Promise.resolve(undefined),
   ]);
+  const editable = can.hunt(viewer);
   return (
     <Card>
-      <VendorForm vendor={vendor} clients={clients} categories={categories} />
-      <form action={deleteVendor} className="mt-6 border-t border-slate-100 pt-4">
-        <Hidden name="id" value={vendor.id} />
-        <button className={btnDanger}>Delete vendor</button>
-        <span className="ml-2 text-xs text-slate-500">Also deletes its products, lead history and purchasing plan.</span>
-      </form>
+      <HuntForm vendor={vendor} categories={categories} hunters={hunters} readOnly={!editable} />
+      {!editable && <p className="mt-3 text-xs text-slate-500">The hunter fills these in. Your part is on the {viewer.role === "RESEARCHER" ? "Contact & links" : "Calls & status"} tab.</p>}
+      {can.deleteVendor(viewer) && (
+        <form action={deleteVendor} className="mt-6 border-t border-slate-100 pt-4">
+          <Hidden name="id" value={vendor.id} />
+          <button className={btnDanger}>Delete vendor</button>
+          <span className="ml-2 text-xs text-slate-500">Also deletes its products, lead history, purchasing plan, portals and documents.</span>
+        </form>
+      )}
     </Card>
   );
 }

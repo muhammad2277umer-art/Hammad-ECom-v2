@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { deleteProduct } from "@/app/actions";
+import { pageVendorGuard, productVendorScope } from "@/lib/access";
+import { currentUser } from "@/lib/session";
 import { db } from "@/lib/db";
 import { VENDOR_LABELS } from "@/lib/constants";
 import { ProductForm } from "@/components/product-form";
@@ -22,11 +24,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
     include: { vendor: { include: { client: { select: { id: true, name: true } } } } },
   });
   if (!product) notFound();
+  const viewer = (await currentUser())!;
+  pageVendorGuard(viewer, product.vendor);
+  const scope = productVendorScope(viewer);
   const [vendors, planLines, sameAsin] = await Promise.all([
-    db.vendor.findMany({ select: { id: true, name: true, type: true }, orderBy: { name: "asc" } }),
-    db.purchaseItem.findMany({ where: { asin: product.asin }, include: { vendor: { select: { id: true, name: true } } } }),
+    db.vendor.findMany({ where: scope, select: { id: true, name: true, type: true }, orderBy: { name: "asc" } }),
+    db.purchaseItem.findMany({ where: { asin: product.asin, vendor: scope }, include: { vendor: { select: { id: true, name: true } } } }),
     db.product.findMany({
-      where: { asin: product.asin, id: { not: product.id } },
+      where: { asin: product.asin, id: { not: product.id }, vendor: scope },
       include: { vendor: { select: { id: true, name: true, type: true } } },
     }),
   ]);
