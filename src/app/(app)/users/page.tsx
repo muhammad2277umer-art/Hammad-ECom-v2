@@ -7,8 +7,10 @@ export const dynamic = "force-dynamic";
 
 const ROLE_HELP = {
   ADMIN: "Everything, including the team and sending settings.",
-  MANAGER: "Vendors, drafts, Data health, Do not contact, pausing and bulk actions; not the team or settings.",
-  AGENT: "Works on vendors and drafts.",
+  MANAGER: "Everything except the team and sending settings.",
+  HUNTER: "Step 1. Adds vendors (name, type, marketplaces, referral) and sees only their own. Once a vendor is approved, gets its portal logins and documents and works on its products.",
+  RESEARCHER: "Step 2. Fills in contacts, website, social links and marketplace profiles, which moves a vendor from UnTouched to In-Progress. Can see clients.",
+  AGENT: "Step 3. Connects client mailboxes, emails and calls vendors, writes call notes, and approves vendors with their portal links, logins and documents.",
 };
 
 export default async function UsersPage({ searchParams }: { searchParams: SearchParams }) {
@@ -24,7 +26,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Search
           <Field label="Name"><input name="name" className={input} required /></Field>
           <Field label="Email"><input name="email" type="email" className={input} required /></Field>
           <Field label="Role">
-            <select name="role" className={input} defaultValue="AGENT">
+            <select name="role" className={input} defaultValue="HUNTER">
               {Object.entries(ROLE_LABELS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </Field>

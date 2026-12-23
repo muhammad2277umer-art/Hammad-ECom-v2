@@ -31,15 +31,15 @@ const groups: { label: string; items: Item[] }[] = [
     items: [
       { href: "/", label: "Dashboard", icon: "home" },
       { href: "/vendors", label: "Vendors", icon: "store" },
-      { href: "/products", label: "Products", icon: "cube" },
-      { href: "/clients", label: "Clients", icon: "briefcase" },
-      { href: "/categories", label: "Categories", icon: "tag" },
+      { href: "/products", label: "Products", icon: "cube", roles: ["ADMIN", "MANAGER", "HUNTER"] },
+      { href: "/clients", label: "Clients", icon: "briefcase", roles: ["ADMIN", "MANAGER", "RESEARCHER", "AGENT"] },
+      { href: "/categories", label: "Categories", icon: "tag", roles: ["ADMIN", "MANAGER", "RESEARCHER", "AGENT"] },
     ],
   },
   {
     label: "Outreach",
     items: [
-      { href: "/outreach", label: "Outreach", icon: "mail" },
+      { href: "/outreach", label: "Outreach", icon: "mail", roles: ["ADMIN", "MANAGER", "AGENT"] },
       { href: "/data-health", label: "Data health", icon: "shield", roles: ["ADMIN", "MANAGER"] },
     ],
   },

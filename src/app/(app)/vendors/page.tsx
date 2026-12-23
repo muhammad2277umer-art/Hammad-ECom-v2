@@ -5,6 +5,7 @@ import { OutreachStatusBadge } from "@/components/vendor-outreach";
 import { countryLabel } from "@/lib/outreach/countries";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { ENRICHMENT_LABELS, TIER_LABELS, vendorFilters } from "@/lib/vendors/filters";
+import { can, vendorScope } from "@/lib/access";
 import { currentUser, isLead } from "@/lib/session";
 import { db } from "@/lib/db";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
@@ -17,19 +18,23 @@ const PAGE_SIZE = 50;
 
 export default async function VendorsPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
+  const viewer = (await currentUser())!;
   const f = vendorFilters(sp);
-  const { type, q, status, clientId, categoryId, drafts: onlyDrafts, where } = f;
+  const scope = vendorScope(viewer);
+  const where = { ...f.where, ...scope };
+  const { type, q, status, clientId, categoryId, drafts: onlyDrafts } = f;
+  const outreach = can.outreach(viewer);
   const pageNo = Math.max(1, Number(one(sp.page)) || 1);
 
   const [vendors, typeCounts, clients, categories] = await Promise.all([
     db.vendor.findMany({
       where,
-      include: { client: true, category: true, _count: { select: { products: true } } },
+      include: { client: true, category: true, huntedBy: { select: { name: true } }, _count: { select: { products: true } } },
       orderBy: { createdAt: "desc" },
       skip: (pageNo - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
     }),
-    db.vendor.groupBy({ by: ["type"], _count: true }),
+    db.vendor.groupBy({ by: ["type"], where: scope, _count: true }),
     db.client.findMany({ orderBy: { name: "asc" } }),
     db.category.findMany({ orderBy: { name: "asc" } }),
   ]);
@@ -40,7 +45,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
     db.vendor.groupBy({ by: ["country"], where: { country: { not: null } }, _count: true }),
   ]);
   const pages = Math.max(1, Math.ceil(matching / PAGE_SIZE));
-  const lead = isLead(await currentUser());
+  const lead = isLead(viewer);
   const drafts = await db.emailMessage.groupBy({
     by: ["vendorId", "kind"],
     where: { folder: "DRAFT", vendorId: { in: vendors.map((v) => v.id) } },
@@ -87,7 +92,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                 <a href={`/api/vendors/export?format=pdf&${exportQuery}`} className={btnSecondary}>Export PDF</a>
               </>
             )}
-            <Link href={`/vendors/new?type=${type}`} className={btnPrimary}>Add {VENDOR_LABELS[type].toLowerCase()}</Link>
+            {can.hunt(viewer) && <Link href={`/vendors/new?type=${type}`} className={btnPrimary}>Add {VENDOR_LABELS[type].toLowerCase()}</Link>}
           </>
         }
       />
@@ -159,6 +164,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
               <th className="px-3 py-2">{VENDOR_LABELS[type]}</th>
               <th className="px-3 py-2">Category</th>
               <th className="px-3 py-2">Client</th>
+              <th className="px-3 py-2">Hunted by</th>
               <th className="px-3 py-2">Tier</th>
               <th className="px-3 py-2">Lead status</th>
               <th className="px-3 py-2">Outreach</th>
@@ -183,6 +189,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                   <td className="px-3 py-2">
                     {v.client ? <Link href={`/clients/${v.client.id}`} className="hover:underline">{v.client.name}</Link> : <span className="text-slate-400">Not linked</span>}
                   </td>
+                  <td className="px-3 py-2">{v.huntedBy?.name ?? <span className="text-slate-400">-</span>}</td>
                   <td className="px-3 py-2">{v.tier ? TIER_LABELS[v.tier] : <span className="text-slate-400">-</span>}</td>
                   <td className="px-3 py-2"><StatusBadge status={v.status} /></td>
                   <td className="px-3 py-2"><OutreachStatusBadge status={v.outreachStatus} /></td>
@@ -200,20 +207,20 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                   <td className="px-3 py-2 text-slate-500">{fmtDate(v.createdAt)}</td>
                   <td className="px-3 py-2">
                     <div className="flex justify-end gap-1">
-                      {due && (
+                      {outreach && due && (
                         <form action={writeFollowUp}>
                           <input type="hidden" name="vendorId" value={v.id} />
                           <input type="hidden" name="returnTo" value={returnTo} />
                           <button className={btnPrimary}>Write follow-up</button>
                         </form>
                       )}
-                      <form action={writeDraft}>
+                      {outreach && <form action={writeDraft}>
                         <input type="hidden" name="vendorId" value={v.id} />
                         <input type="hidden" name="returnTo" value={returnTo} />
                         <button className={btnSecondary} disabled={!v.clientId || !v.emails[0]} title={!v.clientId ? "Link a client first" : !v.emails[0] ? "Add an email first" : ""}>
                           Write draft
                         </button>
-                      </form>
+                      </form>}
                     </div>
                   </td>
                 </tr>
@@ -221,9 +228,9 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
             })}
             {vendors.length === 0 && (
               <tr>
-                <td colSpan={11} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={12} className="px-3 py-8 text-center text-slate-500">
                   No {VENDOR_PLURAL[type].toLowerCase()} here yet.{" "}
-                  <Link href={`/vendors/new?type=${type}`} className="text-indigo-600 hover:underline">Add one</Link>.
+                  {can.hunt(viewer) && <Link href={`/vendors/new?type=${type}`} className="text-indigo-600 hover:underline">Add one</Link>}
                 </td>
               </tr>
             )}
