@@ -2,7 +2,7 @@ import type { OutreachDraft } from "@prisma/client";
 import { db } from "../db";
 import { bestEmail } from "./contacts";
 import { allowsColdEmail, countryFromDomain, countryLabel } from "./countries";
-import { ENTITY_LABELS, entityForTier, isEntity } from "./entities";
+import { entityForVendor } from "./entities";
 import { newToken } from "./links";
 import { suppressedSet } from "./vendor";
 
@@ -16,16 +16,15 @@ export class CannotQueueEmail extends Error {}
 export async function queueFirstEmail(draft: OutreachDraft, approvedBy?: string | null) {
   const vendor = await db.vendor.findUniqueOrThrow({ where: { id: draft.vendorId }, include: { contacts: true } });
   const client = await db.client.findUniqueOrThrow({ where: { id: draft.clientId } });
-  const draftEntity = isEntity(client.entityKey) ? client.entityKey : null;
-  const entity = entityForTier(vendor.tier);
+  const entity = entityForVendor(vendor);
   const emails = [...vendor.emails, ...vendor.contacts.filter((c) => c.type === "EMAIL").map((c) => c.value)];
   const recipient = bestEmail(vendor, vendor.contacts, await suppressedSet(emails));
   const siteCountry = countryFromDomain(vendor.domain);
 
   let reason: string | null = null;
-  if (!entity) reason = "Choose the brand's tier (Hot, Mid or Low) first; it decides whether AKZamZam or SM Kareem sends the email.";
-  else if (draftEntity !== entity)
-    reason = `This draft was written for ${draftEntity ? ENTITY_LABELS[draftEntity] : "another company"}, but the brand's tier now puts it with ${ENTITY_LABELS[entity]}. Write new drafts.`;
+  if (!entity) reason = "Assign the brand to a client first; that client's mailbox sends the email.";
+  else if (client.id !== entity)
+    reason = `This draft was written for ${client.name}, but the brand is now assigned to another client. Write new drafts.`;
   else if (!recipient)
     reason = emails.length
       ? "None of the brand's emails can be used (no-reply, legal, privacy or hiring addresses, low confidence, or on the Do Not Contact list)."

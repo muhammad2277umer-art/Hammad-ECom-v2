@@ -7,7 +7,6 @@ import { db } from "@/lib/db";
 import { formatPhone } from "@/lib/enrichment/contacts";
 import { bestEmail } from "@/lib/outreach/contacts";
 import { countryLabel } from "@/lib/outreach/countries";
-import { ENTITY_SHORT, entityForTier } from "@/lib/outreach/entities";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { suppressedSet } from "@/lib/outreach/vendor";
 import { ENRICHMENT_LABELS, TIER_LABELS, type VendorFilters } from "./filters";
@@ -54,9 +53,8 @@ export async function vendorsXlsx(f: VendorFilters) {
     { header: "Added on", key: "createdAt", width: 12, style: { numFmt: "yyyy-mm-dd" } },
   ];
   for (const v of vendors) {
-    const entity = entityForTier(v.tier);
     ws.addRow({
-      name: v.name, kind: VENDOR_LABELS[v.type], tier: v.tier ? TIER_LABELS[v.tier] : "", entity: entity ? ENTITY_SHORT[entity] : "",
+      name: v.name, kind: VENDOR_LABELS[v.type], tier: v.tier ? TIER_LABELS[v.tier] : "", entity: v.client?.name ?? "",
       businessType: v.businessType ?? "", category: v.category?.name ?? "", country: countryLabel(v.country), website: v.websites[0] ?? "",
       emails: emailsOf(v).join(", "), phones: phonesOf(v).map(formatPhone).join("; "), socials: v.socials.join(" "), notes: v.description ?? "",
       contacts: ENRICHMENT_LABELS[v.enrichmentStatus], outreach: OUTREACH_STATUS_LABELS[v.outreachStatus], status: STATUS_LABELS[v.status],

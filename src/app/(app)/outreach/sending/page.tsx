@@ -2,7 +2,8 @@ import { saveSendingSettings } from "@/app/outreach-actions";
 import { requirePageRole } from "@/lib/session";
 import { OutreachNav } from "@/components/outreach-tabs";
 import { Card, Field, Flash, PageHeader, btnPrimary, input, one, type SearchParams } from "@/components/ui";
-import { ENTITY_LABELS, isEntity, type Entity } from "@/lib/outreach/entities";
+import { redirect } from "next/navigation";
+import { pickEntity } from "@/lib/outreach/entities";
 import { MAX_FOLLOW_UPS, isPaused, loadProfile, loadSending } from "@/lib/outreach/settings";
 
 export const dynamic = "force-dynamic";
@@ -10,13 +11,14 @@ export const dynamic = "force-dynamic";
 export default async function SendingPage({ searchParams }: { searchParams: SearchParams }) {
   await requirePageRole("ADMIN");
   const sp = await searchParams;
-  const e = one(sp.e);
-  const entity: Entity = isEntity(e) ? e : "akzamzam";
+  const picked = await pickEntity(one(sp.e));
+  if (!picked) redirect("/clients?error=" + encodeURIComponent("Add a client first; each client sends its own outreach."));
+  const entity = picked.id;
   const [s, p] = await Promise.all([loadSending(entity), loadProfile(entity)]);
   const area = `${input} min-h-24`;
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Sending settings" subtitle={ENTITY_LABELS[entity]} />
+      <PageHeader title="Sending settings" subtitle={picked.name} />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
       <OutreachNav current="sending" entity={entity} />
       {isPaused(s) && <p className="mb-4 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-800 ring-1 ring-rose-200">Paused: {s.pausedReason} Tick “Sending on” and save to start again.</p>}
@@ -45,9 +47,7 @@ export default async function SendingPage({ searchParams }: { searchParams: Sear
             <Field label="From email (the Gmail address)"><input name="fromEmail" type="email" defaultValue={s.fromEmail} className={input} /></Field>
             <Field label="Postal address" className="md:col-span-2"><textarea name="postalAddress" defaultValue={s.postalAddress} className={area} /></Field>
             <Field label="Phone"><input name="phone" defaultValue={s.phone} className={input} /></Field>
-            {entity === "akzamzam" && (
-              <Field label="Team alert email (replies, pauses; for both companies)"><input name="alertEmail" type="email" defaultValue={s.alertEmail} className={input} /></Field>
-            )}
+            <Field label="Team alert email (replies, pauses; the first one set is used for all clients)"><input name="alertEmail" type="email" defaultValue={s.alertEmail} className={input} /></Field>
           </div>
         </Card>
         <Card title="Follow-ups">

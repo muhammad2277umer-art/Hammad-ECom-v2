@@ -3,7 +3,8 @@ import { cancelOutreachMessage, pauseAllSending } from "@/app/outreach-actions";
 import { OutreachNav } from "@/components/outreach-tabs";
 import { Card, Flash, PageHeader, Stat, btnDanger, fmtDateTime, one, type SearchParams } from "@/components/ui";
 import { db } from "@/lib/db";
-import { ENTITY_LABELS, entityClient, isEntity, isTestMode, sendingMailbox, type Entity } from "@/lib/outreach/entities";
+import { redirect } from "next/navigation";
+import { entityClient, isTestMode, pickEntity, sendingMailbox } from "@/lib/outreach/entities";
 import { recentBounces } from "@/lib/outreach/pause";
 import { dailyCap, isPaused, isSendingComplete, loadSending } from "@/lib/outreach/settings";
 
@@ -18,8 +19,9 @@ const STATUS_STYLE: Record<string, string> = {
 
 export default async function OutreachPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
-  const e = one(sp.e);
-  const entity: Entity = isEntity(e) ? e : "akzamzam";
+  const picked = await pickEntity(one(sp.e));
+  if (!picked) redirect("/clients?error=" + encodeURIComponent("Add a client first; each client sends its own outreach."));
+  const entity = picked.id;
   const show = one(sp.show) ?? "QUEUED";
   const client = await entityClient(entity);
   const s = await loadSending(entity);
@@ -48,18 +50,18 @@ export default async function OutreachPage({ searchParams }: { searchParams: Sea
       : !isSendingComplete(s)
         ? { tone: "bg-amber-50 text-amber-800 ring-amber-200", text: "Sending is on, but From name, From email or Postal address is missing." }
         : !isTestMode() && !mailbox
-          ? { tone: "bg-amber-50 text-amber-800 ring-amber-200", text: "Sending is on, but this company's Gmail isn't connected. Add it as a mailbox on its Client page." }
+          ? { tone: "bg-amber-50 text-amber-800 ring-amber-200", text: "Sending is on, but this client has no connected mailbox. Add one on its Client page." }
           : { tone: "bg-emerald-50 text-emerald-800 ring-emerald-200", text: isTestMode() ? "Sending is on in test mode: emails are recorded but not delivered." : `Sending is on from ${mailbox!.address}.` };
 
   return (
     <div>
       <PageHeader
         title="Outreach"
-        subtitle={`Emails sent by ${ENTITY_LABELS[entity]}`}
+        subtitle={`Emails sent by ${picked.name}`}
         actions={
           <form action={pauseAllSending}>
             <input type="hidden" name="returnTo" value={returnTo} />
-            <button className={btnDanger}>Emergency pause (both companies)</button>
+            <button className={btnDanger}>Emergency pause (all clients)</button>
           </form>
         }
       />

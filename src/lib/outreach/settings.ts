@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "../db";
-import { settingKey, type Entity } from "./entities";
+import { listEntities, settingKey, type Entity } from "./entities";
 
 export async function getSetting<T = unknown>(key: string): Promise<T | null> {
   const row = await db.setting.findUnique({ where: { key } });
@@ -112,16 +112,21 @@ export function sendingToRaw(x: SendingSettings): Raw {
 }
 
 export async function loadSending(entity: Entity) {
-  return sendingFromRaw((await getSetting<Raw>(settingKey(entity, "sending"))) ?? {});
+  return sendingFromRaw((await getSetting<Raw>(await settingKey(entity, "sending"))) ?? {});
 }
 
 export async function saveSending(entity: Entity, x: SendingSettings) {
-  await putSetting(settingKey(entity, "sending"), sendingToRaw(x));
+  await putSetting(await settingKey(entity, "sending"), sendingToRaw(x));
 }
 
-// The team's alert address lives with AKZamZam's settings.
+// The team's alert address: AKZamZam's (where it has always lived), otherwise the first client that has one.
 export async function teamAlertEmail() {
-  return (await loadSending("akzamzam")).alertEmail;
+  const all = (await listEntities()).sort((a, b) => Number(b.key === "akzamzam") - Number(a.key === "akzamzam"));
+  for (const e of all) {
+    const to = (await loadSending(e.id)).alertEmail;
+    if (to) return to;
+  }
+  return "";
 }
 
 export const isPaused = (x: SendingSettings) => !x.enabled && x.pausedReason !== "";
@@ -189,11 +194,11 @@ export function profileToRaw(p: OutreachProfile): Raw {
 }
 
 export async function loadProfile(entity: Entity) {
-  return profileFromRaw((await getSetting<Raw>(settingKey(entity, "outreach_profile"))) ?? {});
+  return profileFromRaw((await getSetting<Raw>(await settingKey(entity, "outreach_profile"))) ?? {});
 }
 
 export async function saveProfile(entity: Entity, p: OutreachProfile) {
-  await putSetting(settingKey(entity, "outreach_profile"), profileToRaw(p));
+  await putSetting(await settingKey(entity, "outreach_profile"), profileToRaw(p));
 }
 
 export const signature = (p: OutreachProfile, sep = "\n") => [p.senderName, p.senderTitle, p.companyName].filter(Boolean).join(sep);

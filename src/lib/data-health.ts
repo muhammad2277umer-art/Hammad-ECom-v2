@@ -81,7 +81,7 @@ function sharedEmails(vs: V[]) {
 }
 
 function readyWithoutAbout(vs: V[]) {
-  return vs.filter((v) => v.tier && v.enrichmentStatus === "READY" && v.outreachStatus === "NOT_CONTACTED" && !v.aboutText?.trim())
+  return vs.filter((v) => v.clientId && v.enrichmentStatus === "READY" && v.outreachStatus === "NOT_CONTACTED" && !v.aboutText?.trim())
     .map((v) => item(v, v.id, mainWebsite(v.websites) ?? "No website"));
 }
 

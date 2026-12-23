@@ -1,6 +1,6 @@
 import { Card, Stat } from "@/components/ui";
 import { db } from "@/lib/db";
-import { ENTITIES, ENTITY_SHORT, isTestMode } from "@/lib/outreach/entities";
+import { isTestMode, listEntities } from "@/lib/outreach/entities";
 import { dailyCap, isPaused, loadSending } from "@/lib/outreach/settings";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 
@@ -28,17 +28,15 @@ export async function OutreachDashboard() {
     db.vendor.count({ where: { drafts: { some: { status: "PENDING" } } } }),
     db.outreachMessage.findMany({ where: { ...sent, sentAt: { gte: from } }, select: { sentAt: true } }),
     db.aiUsage.aggregate({ where: { createdAt: { gte: monthStart } }, _sum: { promptTokens: true, cachedTokens: true, completionTokens: true }, _count: true }),
-    Promise.all(ENTITIES.map(async (e) => {
-      const client = await db.client.findUnique({ where: { entityKey: e } });
-      const settings = await loadSending(e);
-      const today = client ? await db.outreachMessage.count({ where: { clientId: client.id, source: "PORTAL", status: "SENT", sentAt: { gte: startOfDay } } }) : 0;
-      const tierFilter = e === "akzamzam" ? { tier: "HOT" as const } : { tier: { in: ["MID" as const, "LOW" as const] } };
-      const [interested, done] = await Promise.all([
-        db.vendor.count({ where: { ...tierFilter, outreachStatus: "INTERESTED" } }),
-        db.vendor.count({ where: { ...tierFilter, outreachStatus: "DONE" } }),
+    listEntities().then((all) => Promise.all(all.map(async (e) => {
+      const settings = await loadSending(e.id);
+      const [today, interested, done] = await Promise.all([
+        db.outreachMessage.count({ where: { clientId: e.id, source: "PORTAL", status: "SENT", sentAt: { gte: startOfDay } } }),
+        db.vendor.count({ where: { clientId: e.id, outreachStatus: "INTERESTED" } }),
+        db.vendor.count({ where: { clientId: e.id, outreachStatus: "DONE" } }),
       ]);
-      return { e, settings, today, interested, done };
-    })),
+      return { e: e.name, settings, today, interested, done };
+    }))),
   ]);
 
   const enrich = Object.fromEntries(byEnrichment.map((r) => [r.enrichmentStatus, r._count])) as Record<string, number>;
@@ -56,7 +54,7 @@ export async function OutreachDashboard() {
   const statusRows = (Object.keys(OUTREACH_STATUS_LABELS) as (keyof typeof OUTREACH_STATUS_LABELS)[]).map((k) => ({ label: OUTREACH_STATUS_LABELS[k], count: outreach[k] ?? 0 }));
   const statusMax = Math.max(1, ...statusRows.map((r) => r.count));
   const fmtDay = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  const per = (k: "interested" | "done") => perEntity.map((r) => `${ENTITY_SHORT[r.e]} ${r[k]}`).join(" · ");
+  const per = (k: "interested" | "done") => perEntity.map((r) => `${r.e} ${r[k]}`).join(" · ");
 
   return (
     <section className="mb-8">
@@ -72,7 +70,7 @@ export async function OutreachDashboard() {
       <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat
           label="Sent today" value={n(sentToday)} href="/outreach/sending" tone={anyPaused ? "text-rose-700" : undefined}
-          hint={`${perEntity.map((r) => `${ENTITY_SHORT[r.e]}: ${isPaused(r.settings) ? "emergency pause" : !r.settings.enabled ? "off" : `${r.today} of ${dailyCap(r.settings, now)}`}`).join(" · ")}${isTestMode() ? " · test mode" : ""}`}
+          hint={`${perEntity.map((r) => `${r.e}: ${isPaused(r.settings) ? "emergency pause" : !r.settings.enabled ? "off" : `${r.today} of ${dailyCap(r.settings, now)}`}`).join(" · ")}${isTestMode() ? " · test mode" : ""}`}
         />
         <Stat label="Waiting to send" value={n(queued)} href="/outreach" hint="Approved emails in the queue" />
         <Stat label="Drafts to review" value={n(draftsToReview)} href="/outreach/drafts" hint={draftsToReview ? "Open Outreach → Review drafts" : "Nothing waiting"} />

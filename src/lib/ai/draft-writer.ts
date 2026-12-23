@@ -1,14 +1,13 @@
 import { db } from "../db";
 import { countryLabel } from "../outreach/countries";
-import { ENTITY_LABELS, entityClient, entityForTier, type Entity } from "../outreach/entities";
+import { entityForVendor, entityName, styleForTier, type DraftStyle } from "../outreach/entities";
 import { isProfileComplete, loadProfile, signature, type OutreachProfile } from "../outreach/settings";
 import { AiRequestFailed, aiJson, isAiConfigured } from "./deepseek";
 import { CLICHES, SUBJECT_MAX, WORDS, draftProblems, type Draft } from "./draft-quality";
 
 // Asks DeepSeek for three different first-contact emails to one brand, written
-// from the outreach profile of the company that handles it. Hot brands
-// (AKZamZam) get the full playbook and thinking mode; Mid and Low (SM Kareem)
-// get short, simple emails. Drafts with problems are sent back once.
+// from the outreach profile of the client it is assigned to. Hot brands get the
+// full playbook and thinking mode; Mid and Low (or no tier) get short, simple emails. Drafts with problems are sent back once.
 
 export const DRAFT_COUNT = 3;
 const ABOUT_LIMIT = 2500;
@@ -16,16 +15,16 @@ const TEMPERATURE = 1.3;
 
 type Msg = { role: "system" | "user" | "assistant"; content: string };
 
-export async function canWriteAutomatically(tier: string | null) {
-  const entity = entityForTier(tier);
+export async function canWriteAutomatically(vendor: { clientId: string | null }) {
+  const entity = entityForVendor(vendor);
   if (!entity) return false;
   const p = await loadProfile(entity);
   return p.autoWriteDrafts && isProfileComplete(p) && isAiConfigured();
 }
 
-function style(entity: Entity) {
-  const [min, max] = WORDS[entity];
-  if (entity === "akzamzam")
+function style(kind: DraftStyle) {
+  const [min, max] = WORDS[kind];
+  if (kind === "hot")
     return `This is a hot brand, one of the few we most want to work with. Each email must stand out from every
 other email in their inbox: elegant, carefully structured and deeply professional, written in the voice
 of a senior buyer who knows the brand and respects the team's time.
@@ -65,7 +64,7 @@ The three drafts take these three angles, in this order, each with its own shape
 
 function messages(
   vendor: { name: string; country: string | null; websites: string[]; aboutText: string | null; personalNote: string | null; category: { name: string } | null },
-  entity: Entity,
+  kind: DraftStyle,
   p: OutreachProfile,
 ): Msg[] {
   const system = `You write first-contact business emails from ${p.companyName} to the team behind an Amazon brand.
@@ -74,7 +73,7 @@ email: its own first sentence, its own structure, its own wording of the call to
 subject line. The team picks one of the three, so three versions of the same email are useless to them.
 Apart from the greeting and the sign-off, never repeat a phrase of more than four words between drafts.
 
-${style(entity)}
+${style(kind)}
 
 Rules for every draft:
 - Plain text only: no links, no URLs, no markdown headings or bold, no emojis, no placeholders such as [Name].
@@ -117,18 +116,19 @@ function parseDrafts(answer: Record<string, unknown>): Draft[] {
 // Replaces the brand's unreviewed drafts with new ones. Approved drafts stay.
 export async function writeDrafts(vendorId: string) {
   const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId }, include: { category: true } });
-  const entity = entityForTier(vendor.tier);
-  if (!entity) throw new AiRequestFailed(`Choose ${vendor.name}'s tier (Hot, Mid or Low) before writing drafts.`);
+  const entity = entityForVendor(vendor);
+  if (!entity) throw new AiRequestFailed(`Assign ${vendor.name} to a client before writing drafts; that client sends the email.`);
   const p = await loadProfile(entity);
   if (!isProfileComplete(p))
-    throw new AiRequestFailed(`Fill in the outreach profile for ${ENTITY_LABELS[entity]} (company, sender and offer) on Outreach > Sending settings before writing drafts.`);
+    throw new AiRequestFailed(`Fill in the outreach profile for ${await entityName(entity)} (company, sender and offer) on Outreach > Sending settings before writing drafts.`);
 
-  const msgs = messages(vendor, entity, p);
-  const think = entity === "akzamzam";
+  const kind = styleForTier(vendor.tier);
+  const msgs = messages(vendor, kind, p);
+  const think = kind === "hot";
   let drafts = parseDrafts(await aiJson(msgs, "drafts", { vendorId, think, temperature: TEMPERATURE }));
   if (!drafts.length) throw new AiRequestFailed("DeepSeek answered without any usable drafts. Try again.");
 
-  const problems = draftProblems(drafts, entity);
+  const problems = draftProblems(drafts, kind);
   if (problems.length) {
     try {
       const rewrite = parseDrafts(
@@ -142,13 +142,12 @@ export async function writeDrafts(vendorId: string) {
           { vendorId, think, temperature: TEMPERATURE },
         ),
       );
-      if (rewrite.length && draftProblems(rewrite, entity).length <= problems.length) drafts = rewrite;
+      if (rewrite.length && draftProblems(rewrite, kind).length <= problems.length) drafts = rewrite;
     } catch (err) {
       console.error(err);
     }
   }
 
-  const client = await entityClient(entity);
   return db.$transaction(async (tx) => {
     await tx.outreachDraft.deleteMany({ where: { vendorId, status: "PENDING" } });
     return Promise.all(
@@ -156,7 +155,7 @@ export async function writeDrafts(vendorId: string) {
         tx.outreachDraft.create({
           data: {
             vendorId,
-            clientId: client.id,
+            clientId: entity,
             position: i + 1,
             angle: String(d.angle ?? "").trim().slice(0, 100) || null,
             subject: String(d.subject).trim().slice(0, 200),

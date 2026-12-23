@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { BrandMark } from "@/components/brand";
 import { db } from "@/lib/db";
-import { ENTITIES, isTestMode } from "@/lib/outreach/entities";
+import { entityIds, isTestMode } from "@/lib/outreach/entities";
 import { isPaused, loadSending } from "@/lib/outreach/settings";
 import { currentUser } from "@/lib/session";
 
@@ -28,7 +28,7 @@ export async function WelcomeBanner() {
   const today = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: TZ });
   const [viewer, settings, replies, drafts, toCheck] = await Promise.all([
     currentUser(),
-    Promise.all(ENTITIES.map((e) => loadSending(e))),
+    entityIds().then((ids) => Promise.all(ids.map((e) => loadSending(e)))),
     db.outreachReply.count({ where: { kind: "REPLY", handledAt: null } }),
     db.vendor.count({ where: { drafts: { some: { status: "PENDING" } } } }),
     db.vendor.count({ where: { enrichmentStatus: "NEEDS_REVIEW" } }),

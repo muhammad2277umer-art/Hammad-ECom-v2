@@ -35,7 +35,7 @@ export default async function ImportVendorsPage({ searchParams }: { searchParams
         <ul className="list-disc space-y-1 pl-5 text-sm text-slate-600">
           <li>Rows that match a saved vendor by name are merged: empty fields are filled, saved values are never overwritten. A different brand on the same website gets its own record.</li>
           <li>The Type column decides the tab: brand and manufacturer go to Brands; wholesaler, distributor, supplier and vendor to Wholesalers; reseller to Retailers.</li>
-          <li>Tier Hot goes to AKZamZam; Mid or Low to SM Kareem. Left empty, the team chooses later. No email goes out without a tier.</li>
+          <li>Tier Hot gets long, polished emails; Mid or Low get short ones. The brand is emailed by the client it is assigned to; no email goes out until it has one.</li>
           <li>Brands with a send date are never emailed again as new. &quot;YES&quot; in Response marks them interested; &quot;DONE&quot; in the website column marks them done.</li>
           <li>Social links are picked up from any column. New vendors can then be searched with &quot;Find contacts&quot; on the Vendors page.</li>
         </ul>

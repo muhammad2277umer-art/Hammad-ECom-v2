@@ -9,7 +9,7 @@ import { writeDrafts } from "@/lib/ai/draft-writer";
 import { db } from "@/lib/db";
 import { enrichAndDraft, queueEnrichment, refresh as refreshContacts } from "@/lib/enrichment/enricher";
 import { back, runAction, str } from "@/lib/form";
-import { entityForTier, isEntity, type Entity } from "@/lib/outreach/entities";
+import { entityForVendor, findEntity, type Entity } from "@/lib/outreach/entities";
 import { notifyTeam } from "@/lib/outreach/notify";
 import { CannotQueueEmail, queueFirstEmail } from "@/lib/outreach/queue";
 import { emergencyPause } from "@/lib/outreach/pause";
@@ -17,10 +17,10 @@ import { MAX_FOLLOW_UPS, loadProfile, loadSending, saveProfile, saveSending } fr
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { markDoNotContact, suppress } from "@/lib/outreach/vendor";
 
-function entityOf(form: FormData): Entity {
-  const e = str(form, "entity");
-  if (!isEntity(e)) throw new Error("Unknown company");
-  return e;
+async function entityOf(form: FormData): Promise<Entity> {
+  const e = await findEntity(str(form, "entity"));
+  if (!e) throw new Error("Unknown client");
+  return e.id;
 }
 
 const num = (form: FormData, key: string, fallback: number) => {
@@ -31,7 +31,7 @@ const num = (form: FormData, key: string, fallback: number) => {
 export async function saveSendingSettings(form: FormData) {
   return runAction(back(form, "/outreach/sending"), async () => {
     await requireRole("ADMIN");
-    const entity = entityOf(form);
+    const entity = await entityOf(form);
     const s = await loadSending(entity);
     const enabled = form.get("enabled") === "on";
     const followUps: string[] = [];
@@ -55,7 +55,7 @@ export async function saveSendingSettings(form: FormData) {
       fromEmail: (str(form, "fromEmail") ?? "").toLowerCase(),
       postalAddress: str(form, "postalAddress") ?? "",
       phone: str(form, "phone") ?? "",
-      alertEmail: entity === "akzamzam" ? (str(form, "alertEmail") ?? "") : s.alertEmail,
+      alertEmail: str(form, "alertEmail") ?? "",
       followUps,
       followUpGapDays: Math.max(1, num(form, "followUpGapDays", s.followUpGapDays)),
       maxBounceRatePercent: Math.max(1, num(form, "maxBounceRatePercent", s.maxBounceRatePercent)),
@@ -142,10 +142,10 @@ export async function approveDraft(form: FormData) {
     const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
     const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
     if (!draft) throw new Error("This draft was already reviewed.");
-    const brandEntity = entityForTier(draft.vendor.tier);
-    // Nothing is approved until the right company can send it.
-    if (brandEntity === null) throw new Error(`Choose ${draft.vendor.name}'s tier first.`);
-    if (brandEntity !== draft.client.entityKey) throw new Error("The tier changed after these drafts were written. Write new drafts.");
+    const brandEntity = entityForVendor(draft.vendor);
+    // Nothing is approved until the right client can send it.
+    if (brandEntity === null) throw new Error(`Assign ${draft.vendor.name} to a client first.`);
+    if (brandEntity !== draft.clientId) throw new Error("The brand's client changed after these drafts were written. Write new drafts.");
     const subject = str(form, "subject");
     const body = str(form, "body");
     const edited = (subject && subject !== draft.subject) || (body && body !== draft.body);
@@ -197,7 +197,7 @@ export async function requestDrafts(form: FormData) {
   return runAction(back(form, `/vendors/${vendorId}`), async () => {
     await requireRole("ADMIN", "MANAGER", "AGENT");
     const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
-    if (!entityForTier(vendor.tier)) throw new Error(`Choose ${vendor.name}'s tier (Hot, Mid or Low) before writing drafts.`);
+    if (!entityForVendor(vendor)) throw new Error(`Assign ${vendor.name} to a client before writing drafts; that client sends the email.`);
     if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
     after(async () => {
       try {
@@ -221,8 +221,6 @@ export async function saveVendorOutreach(form: FormData) {
     const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
     const tierRaw = str(form, "tier");
     const tier = TIERS.find((t) => t === tierRaw) ?? null;
-    const entity = entityForTier(tier);
-    const client = entity ? await db.client.findUnique({ where: { entityKey: entity } }) : null;
     const status = str(form, "outreachStatus") as OutreachStatus | null;
     await db.vendor.update({
       where: { id },
@@ -233,8 +231,6 @@ export async function saveVendorOutreach(form: FormData) {
         personalNote: str(form, "personalNote"),
         aboutText: str(form, "aboutText"),
         ...(status && status in OUTREACH_STATUS_LABELS ? { outreachStatus: status } : {}),
-        // The tier decides which company emails the brand.
-        ...(client ? { clientId: client.id } : {}),
         lastEditedAt: new Date(),
         lastEditedById: viewer.id,
       },

@@ -246,7 +246,7 @@ async function claim(id: string) {
 // drafts, and its company's outreach profile allows automatic writing.
 export async function wantsDrafts(id: string) {
   const v = await db.vendor.findUniqueOrThrow({ where: { id }, include: { _count: { select: { drafts: true } } } });
-  return !!v.tier && v.enrichmentStatus === "READY" && v.outreachStatus === "NOT_CONTACTED" && v._count.drafts === 0 && (await canWriteAutomatically(v.tier));
+  return !!v.clientId && v.enrichmentStatus === "READY" && v.outreachStatus === "NOT_CONTACTED" && v._count.drafts === 0 && (await canWriteAutomatically(v));
 }
 
 // Runs the search for one vendor (taking it from the queue first). A failed search

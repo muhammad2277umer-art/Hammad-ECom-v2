@@ -9,7 +9,7 @@ import { SEARCHING_NOTE } from "@/lib/enrichment/enricher";
 import { formatPhone } from "@/lib/enrichment/contacts";
 import { bestEmail } from "@/lib/outreach/contacts";
 import { COUNTRIES } from "@/lib/outreach/countries";
-import { ENTITY_LABELS, entityForTier } from "@/lib/outreach/entities";
+import { entityForVendor } from "@/lib/outreach/entities";
 import { OUTREACH_STATUS_LABELS, OUTREACH_STATUS_STYLES } from "@/lib/outreach/status";
 import { suppressedSet } from "@/lib/outreach/vendor";
 
@@ -29,9 +29,10 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
       outreachMessages: { orderBy: [{ step: "asc" }, { createdAt: "asc" }] },
       outreachReplies: { orderBy: { receivedAt: "desc" } },
       drafts: { where: { status: "PENDING" }, select: { id: true } },
+      client: { select: { name: true } },
     },
   });
-  const entity = entityForTier(v.tier);
+  const entity = entityForVendor(v);
   const all = [...v.emails, ...v.contacts.map((c) => c.value)];
   const suppressed = await suppressedSet(all);
   const recipient = bestEmail(v, v.contacts, suppressed);
@@ -67,7 +68,7 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
         }
       >
         <p className="mb-4 text-sm text-slate-600">
-          {entity ? <>Emailed by <b>{ENTITY_LABELS[entity]}</b></> : "Choose a tier to decide which company emails this brand"}
+          {entity ? <>Emailed by <b>{v.client?.name}</b></> : "Assign this brand to a client to decide who emails it"}
           {" · "}Next email goes to <b className={recipient ? "" : "text-rose-600"}>{recipient ?? "no sendable address"}</b>
           {v.enrichmentStatus === "QUEUED" && <span className="block text-slate-500">Waiting for the website and contact search (runs within a few minutes).</span>}
           {v.enrichmentNote && <span className="block text-amber-700">{v.enrichmentNote}</span>}
@@ -79,9 +80,9 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
           <Field label="Tier">
             <select name="tier" defaultValue={v.tier ?? ""} className={input}>
               <option value="">Not chosen</option>
-              <option value="HOT">Hot (AKZamZam)</option>
-              <option value="MID">Mid (SM Kareem)</option>
-              <option value="LOW">Low (SM Kareem)</option>
+              <option value="HOT">Hot (long, polished emails)</option>
+              <option value="MID">Mid (short emails)</option>
+              <option value="LOW">Low (short emails)</option>
             </select>
           </Field>
           <Field label="Country">

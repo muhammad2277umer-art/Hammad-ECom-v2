@@ -1,9 +1,9 @@
-import type { Entity } from "../outreach/entities";
+import type { DraftStyle } from "../outreach/entities";
 
 // Checks DeepSeek's drafts before anyone sees them: no links, no placeholders,
 // no stock cold-email phrases, the right length, and three drafts that really differ.
 
-export const WORDS: Record<Entity, [number, number]> = { akzamzam: [170, 260], sm_kareem: [70, 120] };
+export const WORDS: Record<DraftStyle, [number, number]> = { hot: [170, 260], simple: [70, 120] };
 const WORD_TOLERANCE = 0.1;
 export const SUBJECT_MAX = 60;
 const SAMENESS_LIMIT = 0.3;
@@ -20,8 +20,8 @@ export type Draft = { angle?: string; subject: string; body: string };
 const wordsOf = (t: string) => t.match(/[\p{L}\p{N}']+/gu) ?? [];
 const wordCount = (t: string) => (t.replace(/<[^>]+>/g, "").match(/[A-Za-z'-]+/g) ?? []).length;
 
-export function draftProblems(drafts: Draft[], entity: Entity): string[] {
-  const [min, max] = WORDS[entity];
+export function draftProblems(drafts: Draft[], style: DraftStyle): string[] {
+  const [min, max] = WORDS[style];
   const problems: string[] = [];
   drafts.forEach((d, i) => {
     const label = `Draft ${i + 1}`;

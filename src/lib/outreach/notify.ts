@@ -1,6 +1,6 @@
 import { smtpTransport } from "../mail/imap";
 import { appUrl } from "./links";
-import { ENTITIES, entityClient, isTestMode, sendingMailbox } from "./entities";
+import { entityClient, entityIds, isTestMode, sendingMailbox } from "./entities";
 import { loadSending, teamAlertEmail } from "./settings";
 
 // A short email to the team's alert address (Settings > Sending), sent from
@@ -14,7 +14,7 @@ export async function notifyTeam(subject: string, text: string, path = "/outreac
       console.log(`[team alert, test mode] ${subject}\n${body}`);
       return;
     }
-    for (const entity of ENTITIES) {
+    for (const entity of await entityIds()) {
       const mailbox = sendingMailbox(await entityClient(entity));
       if (!mailbox) continue;
       const s = await loadSending(entity);

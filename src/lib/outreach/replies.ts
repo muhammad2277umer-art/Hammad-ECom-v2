@@ -3,7 +3,7 @@ import { db } from "../db";
 import { AiRequestFailed } from "../ai/deepseek";
 import { REPLY_INTENT_LABELS, classifyReply, needsAPerson } from "../ai/reply-classifier";
 import { bestEmail, registrableDomain } from "./contacts";
-import { ENTITIES, isEntity } from "./entities";
+import { entityIds } from "./entities";
 import { failedRecipients, isAutoReply, isBounce, newText, quotedMessageIds, threadIds, type InboxMessage } from "./inbox-message";
 import { notifyTeam } from "./notify";
 import { checkBounceRate } from "./pause";
@@ -22,7 +22,7 @@ type MessageWithVendor = OutreachMessage & { vendor: Vendor };
 
 export async function processInboxEmail(email: InboxMessage): Promise<OutreachReply | null> {
   if (await db.outreachReply.findUnique({ where: { messageId: email.messageId } })) return null;
-  const own = (await Promise.all(ENTITIES.map(loadSending))).map((s) => s.fromEmail.toLowerCase()).filter(Boolean);
+  const own = (await Promise.all((await entityIds()).map(loadSending))).map((s) => s.fromEmail.toLowerCase()).filter(Boolean);
   if (own.includes(email.fromEmail.toLowerCase())) return null;
   return isBounce(email) ? recordBounce(email) : recordReply(email);
 }
@@ -85,7 +85,7 @@ async function recordBounce(email: InboxMessage) {
   }
   const reply = await save(email, vendor, message, "BOUNCE", null, `Could not deliver to ${addresses.join(", ")}`);
   const client = await db.client.findUnique({ where: { id: message.clientId } });
-  if (client && isEntity(client.entityKey)) await checkBounceRate(client.entityKey);
+  if (client) await checkBounceRate(client.id);
   return reply;
 }
 

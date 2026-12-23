@@ -1,5 +1,5 @@
 import type { ReplyIntent } from "@prisma/client";
-import { entityForTier } from "../outreach/entities";
+
 import { loadProfile } from "../outreach/settings";
 import { AiRequestFailed, aiJson } from "./deepseek";
 
@@ -13,8 +13,8 @@ const INTENTS: Record<string, ReplyIntent> = {
 };
 
 // Asks DeepSeek what a brand's reply means and for a one-line summary.
-export async function classifyReply(replyText: string, ourSubject: string | null, vendor: { id: string; name: string; tier: string | null } | null) {
-  const company = (await loadProfile(entityForTier(vendor?.tier) ?? "akzamzam")).companyName || "our company";
+export async function classifyReply(replyText: string, ourSubject: string | null, vendor: { id: string; name: string; tier: string | null; clientId: string | null } | null) {
+  const company = (vendor?.clientId ? (await loadProfile(vendor.clientId)).companyName : "") || "our company";
   const system = `${company} emailed a brand asking to open a direct wholesale account or to be pointed to its authorized distributor.
 Read the brand's reply and pick exactly one intent:
 - "positive": open to working with us, sends a catalog, price list, application or asks to set up an account.

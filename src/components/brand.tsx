@@ -39,7 +39,7 @@ export function Footer({ dark = false }: { dark?: boolean }) {
       <span className={`inline-flex items-center gap-2 font-semibold ${dark ? "text-slate-200" : "text-navy-800"}`}>
         <BrandMark className="size-4" />© {new Date().getFullYear()} Seller Edge Agency
       </span>
-      <span>Outreach for AKZamZam and SM Kareem Merchant LLC</span>
+      <span>Brand hunting and outreach</span>
     </footer>
   );
 }
