@@ -22,6 +22,7 @@ import {
   Card, ExtLink, Field, Flash, PageHeader, StatusBadge, btnDanger, btnPrimary, btnSecondary,
   fmtDateTime, input, money, numFmt, one, type SearchParams,
 } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 // "Write AI drafts" keeps working after the page answers; hot brands can take a few minutes.
@@ -100,7 +101,9 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
       ? "Add the vendor's email address first."
       : !mailbox
         ? `Add a mailbox to ${vendor.client.name} first.`
-        : null;
+        : drafts.some((d) => d.kind === "OUTREACH")
+          ? "A draft is already waiting below. Send or delete it to write a new one."
+          : null;
   const followUpAt = vendor.lastEmailedAt ? new Date(vendor.lastEmailedAt.getTime() + FOLLOW_UP_AFTER_DAYS * 86400000) : null;
   const followUpHint = followUpDue
     ? null
@@ -168,12 +171,12 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
           <form action={writeDraft}>
             <Hidden name="vendorId" value={vendor.id} />
             <Hidden name="returnTo" value={here("emails")} />
-            <button className={btnPrimary} disabled={!!draftBlocker}>Write draft</button>
+            <SubmitButton className={btnPrimary} disabled={!!draftBlocker} pendingText="Writing draft…">Write draft</SubmitButton>
           </form>
           <form action={writeFollowUp}>
             <Hidden name="vendorId" value={vendor.id} />
             <Hidden name="returnTo" value={here("emails")} />
-            <button className={btnPrimary} disabled={!followUpDue}>Write follow-up draft</button>
+            <SubmitButton className={btnPrimary} disabled={!followUpDue} pendingText="Writing…">Write follow-up draft</SubmitButton>
           </form>
           {!approved && <ApproveDialog vendorId={vendor.id} vendorName={vendor.name} />}
           <form action={setVendorStatus}>
@@ -186,7 +189,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
             <form action={simulateReply}>
               <Hidden name="vendorId" value={vendor.id} />
               <Hidden name="returnTo" value={here("lead")} />
-              <button className={btnSecondary} title="Demo mailboxes only">Simulate vendor reply</button>
+              <SubmitButton className={btnSecondary} title="Demo mailboxes only" pendingText="Working…">Simulate vendor reply</SubmitButton>
             </form>
           )}
         </div>

@@ -11,6 +11,7 @@ import { db } from "@/lib/db";
 import { STATUSES, STATUS_LABELS, VENDOR_LABELS, VENDOR_PLURAL, VENDOR_TYPES } from "@/lib/constants";
 import { isFollowUpDue } from "@/lib/workflow";
 import { Flash, PageHeader, StatusBadge, btnPrimary, btnSecondary, fmtDate, input, one, type SearchParams } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -76,13 +77,13 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
             {lead && notSearched > 0 && (
               <form action={findContactsForNew}>
                 <input type="hidden" name="returnTo" value={returnTo} />
-                <button className={btnSecondary}>Find contacts for {notSearched} new</button>
+                <SubmitButton className={btnSecondary} pendingText="Starting…">Find contacts for {notSearched} new</SubmitButton>
               </form>
             )}
             {lead && readyNoDrafts > 0 && (
               <form action={writeDraftsForReady}>
                 <input type="hidden" name="returnTo" value={returnTo} />
-                <button className={btnSecondary}>Write AI drafts for {readyNoDrafts} ready</button>
+                <SubmitButton className={btnSecondary} pendingText="Starting…">Write AI drafts for {readyNoDrafts} ready</SubmitButton>
               </form>
             )}
             {lead && (
@@ -211,15 +212,15 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                         <form action={writeFollowUp}>
                           <input type="hidden" name="vendorId" value={v.id} />
                           <input type="hidden" name="returnTo" value={returnTo} />
-                          <button className={btnPrimary}>Write follow-up</button>
+                          <SubmitButton className={btnPrimary} pendingText="Writing…">Write follow-up</SubmitButton>
                         </form>
                       )}
                       {outreach && <form action={writeDraft}>
                         <input type="hidden" name="vendorId" value={v.id} />
                         <input type="hidden" name="returnTo" value={returnTo} />
-                        <button className={btnSecondary} disabled={!v.clientId || !v.emails[0]} title={!v.clientId ? "Link a client first" : !v.emails[0] ? "Add an email first" : ""}>
+                        <SubmitButton className={btnSecondary} disabled={!v.clientId || !v.emails[0]} title={!v.clientId ? "Link a client first" : !v.emails[0] ? "Add an email first" : ""} pendingText="Writing…">
                           Write draft
-                        </button>
+                        </SubmitButton>
                       </form>}
                     </div>
                   </td>

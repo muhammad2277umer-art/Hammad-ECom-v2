@@ -7,6 +7,7 @@ import { after } from "next/server";
 import { isAiConfigured } from "@/lib/ai/deepseek";
 import { writeDrafts } from "@/lib/ai/draft-writer";
 import { db } from "@/lib/db";
+import { claim, release } from "@/lib/lock";
 import { enrichAndDraft, queueEnrichment, refresh as refreshContacts } from "@/lib/enrichment/enricher";
 import { back, runAction, str } from "@/lib/form";
 import { entityForVendor, findEntity, type Entity } from "@/lib/outreach/entities";
@@ -153,35 +154,46 @@ export async function approveDraft(form: FormData) {
   const id = str(form, "id")!;
   return runAction(back(form, "/outreach/drafts"), async () => {
     const viewer = await requireRole("ADMIN", "MANAGER", "AGENT");
-    const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
-    if (!draft) throw new Error("This draft was already reviewed.");
-    const brandEntity = entityForVendor(draft.vendor);
-    // Nothing is approved until the right client can send it.
-    if (brandEntity === null) throw new Error(`Assign ${draft.vendor.name} to a client first.`);
-    if (brandEntity !== draft.clientId) throw new Error("The brand's client changed after these drafts were written. Write new drafts.");
-    const subject = str(form, "subject");
-    const body = str(form, "body");
-    const edited = (subject && subject !== draft.subject) || (body && body !== draft.body);
-    await db.$transaction([
-      // One email per brand: any other draft, including an older approval, is set aside.
-      db.outreachDraft.updateMany({
-        where: { vendorId: draft.vendorId, id: { not: id }, status: { in: ["PENDING", "APPROVED"] } },
-        data: { status: "DISCARDED", reviewedAt: new Date() },
-      }),
-      db.outreachDraft.update({
-        where: { id },
-        data: { status: "APPROVED", reviewedAt: new Date(), reviewedById: viewer.id, subject: subject ?? draft.subject, body: body ?? draft.body, editedAt: edited ? new Date() : draft.editedAt },
-      }),
-    ]);
-    revalidatePath("/outreach", "layout");
+    const found = await db.outreachDraft.findUnique({ where: { id }, select: { vendorId: true } });
+    if (!found) throw new Error("This draft no longer exists. Newer drafts may have replaced it.");
+    // A second click on Approve (or approving two drafts of one brand at once) can't queue two emails.
+    const key = `approve.${found.vendorId}`;
+    if (!(await claim(key, 60_000))) throw new Error("An email for this brand is already being approved.");
     try {
-      await queueFirstEmail(await db.outreachDraft.findUniqueOrThrow({ where: { id } }));
-    } catch (err) {
-      if (err instanceof CannotQueueEmail) return `Approved, but the email to ${draft.vendor.name} will not be sent: ${err.message}`;
-      throw err;
+      return await approve(id, viewer.id, str(form, "subject"), str(form, "body"));
+    } finally {
+      await release(key);
     }
-    return `Approved the email to ${draft.vendor.name}. It is waiting for a sending slot.`;
   });
+}
+
+async function approve(id: string, viewerId: string | null, subject?: string | null, body?: string | null) {
+  const draft = await db.outreachDraft.findFirst({ where: { id, status: "PENDING" }, include: { vendor: true, client: true } });
+  if (!draft) throw new Error("This draft was already reviewed.");
+  const brandEntity = entityForVendor(draft.vendor);
+  // Nothing is approved until the right client can send it.
+  if (brandEntity === null) throw new Error(`Assign ${draft.vendor.name} to a client first.`);
+  if (brandEntity !== draft.clientId) throw new Error("The brand's client changed after these drafts were written. Write new drafts.");
+  const edited = (subject && subject !== draft.subject) || (body && body !== draft.body);
+  await db.$transaction([
+    // One email per brand: any other draft, including an older approval, is set aside.
+    db.outreachDraft.updateMany({
+      where: { vendorId: draft.vendorId, id: { not: id }, status: { in: ["PENDING", "APPROVED"] } },
+      data: { status: "DISCARDED", reviewedAt: new Date() },
+    }),
+    db.outreachDraft.update({
+      where: { id },
+      data: { status: "APPROVED", reviewedAt: new Date(), reviewedById: viewerId, subject: subject ?? draft.subject, body: body ?? draft.body, editedAt: edited ? new Date() : draft.editedAt },
+    }),
+  ]);
+  revalidatePath("/outreach", "layout");
+  try {
+    await queueFirstEmail(await db.outreachDraft.findUniqueOrThrow({ where: { id } }));
+  } catch (err) {
+    if (err instanceof CannotQueueEmail) return `Approved, but the email to ${draft.vendor.name} will not be sent: ${err.message}`;
+    throw err;
+  }
+  return `Approved the email to ${draft.vendor.name}. It is waiting for a sending slot.`;
 }
 
 export async function saveDraftEdit(form: FormData) {
@@ -203,6 +215,9 @@ export async function discardDrafts(form: FormData) {
   }, "Drafts discarded");
 }
 
+// Longest a draft run can take before another click may start a new one.
+const DRAFT_WRITING_MS = 5 * 60_000;
+
 // Writing takes up to a few minutes (hot brands use DeepSeek's thinking mode),
 // so it runs after the page answers.
 export async function requestDrafts(form: FormData) {
@@ -212,12 +227,17 @@ export async function requestDrafts(form: FormData) {
     const vendor = await db.vendor.findUniqueOrThrow({ where: { id: vendorId } });
     if (!entityForVendor(vendor)) throw new Error(`Assign ${vendor.name} to a client before writing drafts; that client sends the email.`);
     if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
+    // One writer per brand: a repeated click while drafts are being written starts nothing new.
+    const key = `drafts.${vendorId}`;
+    if (!(await claim(key, DRAFT_WRITING_MS))) return `Drafts for ${vendor.name} are already being written. Refresh in a minute or two.`;
     after(async () => {
       try {
         await writeDrafts(vendorId);
       } catch (err) {
         console.error(`Drafts for ${vendor.name} failed`, err);
         await notifyTeam(`Drafts for ${vendor.name} could not be written`, err instanceof Error ? err.message : String(err), `/vendors/${vendorId}`);
+      } finally {
+        await release(key);
       }
       revalidatePath("/outreach", "layout");
     });

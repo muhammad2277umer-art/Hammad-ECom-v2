@@ -620,14 +620,10 @@ export async function sendDraft(form: FormData) {
   const id = str(form, "id")!;
   return run(back(form, "/"), async () => {
     needRole(await viewer(), OUTREACH_ROLES, "send emails");
-    if (form.get("body") !== null) {
-      await wf.updateDraft(id, {
-        toAddress: str(form, "toAddress") ?? "",
-        subject: str(form, "subject") ?? "",
-        body: (form.get("body") as string) ?? "",
-      });
-    }
-    await wf.sendDraft(id);
+    const edits = form.get("body") !== null
+      ? { toAddress: str(form, "toAddress") ?? "", subject: str(form, "subject") ?? "", body: (form.get("body") as string) ?? "" }
+      : undefined;
+    await wf.sendDraft(id, edits);
   }, "Email sent");
 }
 

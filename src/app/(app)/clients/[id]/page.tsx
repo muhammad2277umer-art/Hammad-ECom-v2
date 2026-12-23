@@ -12,6 +12,7 @@ import {
   Card, ExtLink, Field, Flash, Info, PageHeader, StatusBadge, btnDanger, btnPrimary, btnSecondary,
   fmtDate, fmtDateTime, input, one, type SearchParams,
 } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -127,13 +128,13 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                             <form action={writeFollowUp}>
                               <input type="hidden" name="vendorId" value={b.id} />
                               <input type="hidden" name="returnTo" value={returnTo} />
-                              <button className={btnPrimary}>Write follow-up</button>
+                              <SubmitButton className={btnPrimary} pendingText="Writing…">Write follow-up</SubmitButton>
                             </form>
                           )}
                           <form action={writeDraft}>
                             <input type="hidden" name="vendorId" value={b.id} />
                             <input type="hidden" name="returnTo" value={returnTo} />
-                            <button className={btnSecondary} disabled={!b.emails[0] || !client.mailboxes.length}>Write draft</button>
+                            <SubmitButton className={btnSecondary} disabled={!b.emails[0] || !client.mailboxes.length} pendingText="Writing…">Write draft</SubmitButton>
                           </form>
                         </div>
                       </td>
@@ -156,12 +157,12 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   <form action={syncMailbox}>
                     <input type="hidden" name="id" value={mailbox.id} />
                     <input type="hidden" name="returnTo" value={returnTo} />
-                    <button className={btnSecondary}>Sync now</button>
+                    <SubmitButton className={btnSecondary} pendingText="Syncing…">Sync now</SubmitButton>
                   </form>
                 )}
                 <form action={deleteMailbox}>
                   <input type="hidden" name="id" value={mailbox.id} />
-                  <button className={btnDanger}>Remove mailbox</button>
+                  <SubmitButton className={btnDanger} pendingText="Removing…">Remove mailbox</SubmitButton>
                 </form>
               </>
             )
@@ -210,7 +211,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                       <Field label="SMTP host"><input name="smtpHost" placeholder={mailbox.smtpHost ?? "smtp.gmail.com"} className={input} /></Field>
                       <Field label="SMTP port"><input name="smtpPort" placeholder={String(mailbox.smtpPort ?? 465)} className={input} /></Field>
                     </div>
-                    <button className={btnPrimary}>Save and reconnect</button>
+                    <SubmitButton className={btnPrimary} pendingText="Connecting…">Save and reconnect</SubmitButton>
                   </form>
                 </details>
               )}
@@ -285,7 +286,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   <tr><td className="pr-4 font-medium">Titan / GoDaddy</td><td>imap.titan.email : 993 · smtp.titan.email : 465</td></tr>
                 </tbody>
               </table>
-              <button className={btnPrimary}>Add mailbox</button>
+              <SubmitButton className={btnPrimary} pendingText="Connecting…">Add mailbox</SubmitButton>
             </form>
           </details>
         </Card>

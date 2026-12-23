@@ -4,6 +4,7 @@ import { OutreachNav } from "@/components/outreach-tabs";
 import { Card, Flash, PageHeader, fmtDateTime, one, type SearchParams } from "@/components/ui";
 import { REPLY_INTENT_LABELS } from "@/lib/ai/reply-classifier";
 import { db } from "@/lib/db";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -64,7 +65,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: Sear
                     <form action={markReplyHandled}>
                       <input type="hidden" name="id" value={r.id} />
                       <input type="hidden" name="returnTo" value={returnTo} />
-                      <button className="text-indigo-600 hover:underline">Mark as answered</button>
+                      <SubmitButton className="inline-flex items-center text-indigo-600 hover:underline disabled:opacity-50" pendingText="Saving…">Mark as answered</SubmitButton>
                     </form>
                   )}
                 </div>
