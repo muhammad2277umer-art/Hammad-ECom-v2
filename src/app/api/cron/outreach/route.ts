@@ -5,6 +5,7 @@ import { entityIds } from "@/lib/outreach/entities";
 import { markNoReply } from "@/lib/outreach/followups";
 import { readNewEmails } from "@/lib/outreach/inbox";
 import { processInboxEmail } from "@/lib/outreach/replies";
+import { recordCronRun } from "@/lib/outreach/go-live";
 import { checkBounceRate } from "@/lib/outreach/pause";
 import { sendNext } from "@/lib/outreach/sender";
 import { getSetting, putSetting } from "@/lib/outreach/settings";
@@ -25,6 +26,7 @@ export async function GET(req: NextRequest) {
 
   const startedAt = Date.now();
   const now = new Date(startedAt);
+  await recordCronRun(now);
   const results: Record<string, unknown> = {};
   const ids = await entityIds();
   for (const entity of ids) {
