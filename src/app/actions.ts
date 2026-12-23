@@ -649,30 +649,63 @@ export async function simulateReply(form: FormData) {
 
 // ---- mailboxes ----
 
+// Server settings for common providers, used when the IMAP/SMTP fields are left blank.
+const KNOWN_SERVERS: { domains: RegExp; imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }[] = [
+  { domains: /^(gmail|googlemail)\.com$/, imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465 },
+  { domains: /^(outlook|hotmail|live|msn)\.com$/, imapHost: "outlook.office365.com", imapPort: 993, smtpHost: "smtp.office365.com", smtpPort: 587 },
+  { domains: /^zoho(mail)?\.com$/, imapHost: "imap.zoho.com", imapPort: 993, smtpHost: "smtp.zoho.com", smtpPort: 465 },
+  { domains: /^(yahoo|ymail)\.com$/, imapHost: "imap.mail.yahoo.com", imapPort: 993, smtpHost: "smtp.mail.yahoo.com", smtpPort: 465 },
+];
+
+// Adds a mailbox, or, when the address is already saved for this client, updates its
+// connection details (so a failed connection can be fixed by entering the password again).
 export async function addMailbox(form: FormData) {
   const clientId = str(form, "clientId")!;
   const provider = (str(form, "provider") ?? "DEMO") as MailProvider;
-  const password = str(form, "password");
+  // Passwords are kept exactly as typed; only an all-blank field counts as empty.
+  const rawPassword = form.get("password");
+  const password = typeof rawPassword === "string" && rawPassword.trim() ? rawPassword : null;
   return run(back(form, `/clients/${clientId}`), async () => {
     needRole(await viewer(), MAILBOX_ROLES, "connect mailboxes");
     const address = str(form, "address")?.toLowerCase();
     if (!address) throw new Error("Mailbox address is required.");
-    const mailbox = await db.mailbox.create({
-      data: {
-        clientId,
-        address,
-        displayName: str(form, "displayName"),
-        provider,
-        imapHost: str(form, "imapHost"),
-        imapPort: Number(str(form, "imapPort")) || null,
-        smtpHost: str(form, "smtpHost"),
-        smtpPort: Number(str(form, "smtpPort")) || null,
-        username: str(form, "username"),
-        passwordEnc: password ? encrypt(password) : null,
-        sentFolder: str(form, "sentFolder"),
-        draftsFolder: str(form, "draftsFolder"),
-      },
-    });
+
+    const existing = await db.mailbox.findUnique({ where: { address } });
+    if (existing && existing.clientId !== clientId) {
+      throw new Error(`${address} is already connected to another client. Remove it there first.`);
+    }
+
+    const known = KNOWN_SERVERS.find((s) => s.domains.test(address.split("@")[1] ?? ""));
+    const imapHost = str(form, "imapHost") ?? existing?.imapHost ?? known?.imapHost ?? null;
+    const smtpHost = str(form, "smtpHost") ?? existing?.smtpHost ?? known?.smtpHost ?? null;
+    const imapPort = Number(str(form, "imapPort")) || existing?.imapPort || (imapHost === known?.imapHost ? known?.imapPort : null) || null;
+    const smtpPort = Number(str(form, "smtpPort")) || existing?.smtpPort || (smtpHost === known?.smtpHost ? known?.smtpPort : null) || null;
+    const passwordEnc = password ? encrypt(password) : existing?.passwordEnc ?? null;
+
+    if (provider === "IMAP") {
+      if (!passwordEnc) throw new Error("Enter the mailbox password (for Gmail, a 16-letter app password). Nothing was saved.");
+      if (!imapHost || !smtpHost) {
+        throw new Error("Enter the IMAP and SMTP host for this mailbox (see the table under the form). Nothing was saved.");
+      }
+    }
+
+    const data = {
+      displayName: str(form, "displayName") ?? existing?.displayName ?? null,
+      provider,
+      imapHost,
+      imapPort,
+      smtpHost,
+      smtpPort,
+      username: str(form, "username") ?? existing?.username ?? null,
+      passwordEnc,
+      sentFolder: str(form, "sentFolder") ?? existing?.sentFolder ?? null,
+      draftsFolder: str(form, "draftsFolder") ?? existing?.draftsFolder ?? null,
+      lastError: null,
+    };
+    const mailbox = existing
+      ? await db.mailbox.update({ where: { id: existing.id }, data })
+      : await db.mailbox.create({ data: { clientId, address, ...data } });
+
     if (provider === "IMAP") {
       try {
         await adapterFor(mailbox).test(mailbox);
@@ -684,6 +717,7 @@ export async function addMailbox(form: FormData) {
       const { imported } = await wf.syncMailbox(mailbox.id);
       return `Mailbox connected, ${imported} messages imported`;
     }
+    return existing ? "Mailbox updated" : undefined;
   }, "Mailbox added");
 }
 

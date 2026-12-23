@@ -183,6 +183,27 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   : `Last synced ${mailbox.lastSyncedAt ? fmtDateTime(mailbox.lastSyncedAt) : "never"}.`}
                 {mailbox.lastError && <span className="ml-2 text-rose-600">Last error: {mailbox.lastError}</span>}
               </div>
+              {mailbox.provider === "IMAP" && (
+                <details className="mb-3 rounded-md border border-slate-200" open={!!mailbox.lastError}>
+                  <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-slate-700">Update password or server settings</summary>
+                  <form action={addMailbox} className="space-y-3 border-t border-slate-100 p-3">
+                    <input type="hidden" name="clientId" value={client.id} />
+                    <input type="hidden" name="address" value={mailbox.address} />
+                    <input type="hidden" name="provider" value="IMAP" />
+                    <input type="hidden" name="returnTo" value={returnTo} />
+                    <p className="text-xs text-slate-500">Leave a field blank to keep what is saved now. Password saved: {mailbox.passwordEnc ? "yes" : "no"}.</p>
+                    <div className="grid gap-3 sm:grid-cols-4">
+                      <Field label="Password / app password"><input name="password" type="password" required={!mailbox.passwordEnc} className={input} autoComplete="new-password" /></Field>
+                      <Field label="Username (if not the address)"><input name="username" placeholder={mailbox.username ?? ""} className={input} /></Field>
+                      <Field label="IMAP host"><input name="imapHost" placeholder={mailbox.imapHost ?? "imap.gmail.com"} className={input} /></Field>
+                      <Field label="IMAP port"><input name="imapPort" placeholder={String(mailbox.imapPort ?? 993)} className={input} /></Field>
+                      <Field label="SMTP host"><input name="smtpHost" placeholder={mailbox.smtpHost ?? "smtp.gmail.com"} className={input} /></Field>
+                      <Field label="SMTP port"><input name="smtpPort" placeholder={String(mailbox.smtpPort ?? 465)} className={input} /></Field>
+                    </div>
+                    <button className={btnPrimary}>Save and reconnect</button>
+                  </form>
+                </details>
+              )}
               <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
                 <div className="flex gap-1">
                   {FOLDERS.map((f) => (
@@ -226,14 +247,14 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   </select>
                 </Field>
               </div>
-              <p className="text-xs text-slate-500">For a real mailbox, fill in the server details below. Gmail and Google Workspace need an app password (Google Account, Security, App passwords).</p>
+              <p className="text-xs text-slate-500">For a real mailbox, the password is required. Gmail, Outlook, Zoho and Yahoo addresses fill in the server details by themselves; for other providers enter them below. Gmail and Google Workspace need an app password (Google Account, Security, App passwords).</p>
               <div className="grid gap-3 sm:grid-cols-4">
                 <Field label="IMAP host"><input name="imapHost" placeholder="imap.gmail.com" className={input} /></Field>
                 <Field label="IMAP port"><input name="imapPort" placeholder="993" className={input} /></Field>
                 <Field label="SMTP host"><input name="smtpHost" placeholder="smtp.gmail.com" className={input} /></Field>
                 <Field label="SMTP port"><input name="smtpPort" placeholder="465" className={input} /></Field>
                 <Field label="Username (if not the address)"><input name="username" className={input} /></Field>
-                <Field label="Password / app password"><input name="password" type="password" className={input} autoComplete="new-password" /></Field>
+                <Field label="Password / app password *"><input name="password" type="password" className={input} autoComplete="new-password" /></Field>
                 <Field label="Sent folder (optional)"><input name="sentFolder" placeholder="auto-detect" className={input} /></Field>
                 <Field label="Drafts folder (optional)"><input name="draftsFolder" placeholder="auto-detect" className={input} /></Field>
               </div>
