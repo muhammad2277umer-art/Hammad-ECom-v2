@@ -25,7 +25,7 @@ function startOfUtcDay(d: Date) {
 export async function sendNext(entity: Entity, now = new Date()): Promise<OutreachMessage | null> {
   const s = await loadSending(entity);
   if (!s.enabled || !isSendingComplete(s)) return null;
-  const nextAt = await getSetting<string>(nextSendKey(entity));
+  const nextAt = await getSetting<string>(await nextSendKey(entity));
   if (nextAt && now < new Date(nextAt)) return null;
 
   const client = await entityClient(entity);
@@ -107,6 +107,6 @@ async function send(entity: Entity, m: OutreachMessage, s: SendingSettings, now:
   const min = s.minGapMinutes * 60;
   const max = Math.max(s.minGapMinutes, s.maxGapMinutes) * 60;
   const gap = min + Math.floor(Math.random() * (max - min + 1));
-  await putSetting(nextSendKey(entity), new Date(now.getTime() + gap * 1000).toISOString());
+  await putSetting(await nextSendKey(entity), new Date(now.getTime() + gap * 1000).toISOString());
   return sent;
 }

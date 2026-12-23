@@ -1,38 +1,52 @@
 import type { Client, Mailbox } from "@prisma/client";
 import { db } from "../db";
 
-// The two companies that send outreach. Each is a Client (Client.entityKey)
-// with its own Gmail mailbox, sending limits and sender profile. A brand's
-// tier decides which one emails it: Hot brands go to AKZamZam, Mid and Low to SM Kareem.
-export const ENTITIES = ["akzamzam", "sm_kareem"] as const;
-export type Entity = (typeof ENTITIES)[number];
+// Every client sends its own outreach: its own mailbox, sending limits and sender
+// profile. An "entity" is a client's id. A brand is emailed by the client it is
+// assigned to (Vendor.clientId); its tier only sets the writing style
+// (Hot brands get long, polished emails; Mid and Low get short ones).
+export type Entity = string;
+export type EntityInfo = { id: Entity; name: string; key: string | null };
 
-export const ENTITY_LABELS: Record<Entity, string> = {
-  akzamzam: "AKZamZam",
-  sm_kareem: "SM Kareem Merchant LLC",
-};
+// The two companies from the old PHP CRM keep their setting keys, so their saved
+// settings, limits and inbox position carry on.
+const LEGACY_KEYS = ["akzamzam", "sm_kareem"];
 
-export const ENTITY_SHORT: Record<Entity, string> = { akzamzam: "AKZamZam", sm_kareem: "SM Kareem" };
-
-export const DEFAULT_COMPANY_NAME: Record<Entity, string> = {
-  akzamzam: "AK ZAM ZAM LLC",
-  sm_kareem: "SM Kareem Merchant LLC",
-};
-
-export function isEntity(v: unknown): v is Entity {
-  return typeof v === "string" && (ENTITIES as readonly string[]).includes(v);
+export async function listEntities(): Promise<EntityInfo[]> {
+  const clients = await db.client.findMany({ select: { id: true, name: true, entityKey: true }, orderBy: { name: "asc" } });
+  return clients.map((c) => ({ id: c.id, name: c.name, key: c.entityKey }));
 }
 
-// AKZamZam keeps the setting keys from before there were two entities, so the
-// settings copied from the PHP app keep working.
-export function settingKey(entity: Entity, base: string) {
-  return entity === "akzamzam" ? base : `${base}_${entity}`;
+export async function entityIds(): Promise<Entity[]> {
+  return (await listEntities()).map((e) => e.id);
 }
 
-export function entityForTier(tier: string | null | undefined): Entity | null {
-  if (!tier) return null;
-  return tier === "HOT" ? "akzamzam" : "sm_kareem";
+// A client from a URL or form value: its id, or an old company key such as "akzamzam".
+export async function findEntity(v: unknown): Promise<EntityInfo | null> {
+  if (typeof v !== "string" || !v) return null;
+  const c = await db.client.findFirst({ where: { OR: [{ id: v }, { entityKey: v }] }, select: { id: true, name: true, entityKey: true } });
+  return c ? { id: c.id, name: c.name, key: c.entityKey } : null;
 }
+
+export async function entityName(entity: Entity) {
+  return (await db.client.findUnique({ where: { id: entity }, select: { name: true } }))?.name ?? "this client";
+}
+
+export async function settingKey(entity: Entity, base: string) {
+  const key = (await db.client.findUnique({ where: { id: entity }, select: { entityKey: true } }))?.entityKey;
+  if (key === "akzamzam") return base;
+  if (key && LEGACY_KEYS.includes(key)) return `${base}_${key}`;
+  return `${base}_client_${entity}`;
+}
+
+// Which client emails a brand: the one it is assigned to.
+export function entityForVendor(v: { clientId: string | null } | null | undefined): Entity | null {
+  return v?.clientId ?? null;
+}
+
+// The writing style a brand's tier asks for.
+export type DraftStyle = "hot" | "simple";
+export const styleForTier = (tier: string | null | undefined): DraftStyle => (tier === "HOT" ? "hot" : "simple");
 
 // "log" (the default) is test mode: emails are recorded but nothing leaves.
 // Set OUTREACH_MAILER=gmail on Vercel to send for real.
@@ -43,12 +57,15 @@ export function isTestMode() {
 export type EntityClient = Client & { mailboxes: Mailbox[] };
 
 export async function entityClient(entity: Entity): Promise<EntityClient> {
-  const existing = await db.client.findUnique({ where: { entityKey: entity }, include: { mailboxes: true } });
-  if (existing) return existing;
-  return db.client.create({ data: { entityKey: entity, name: ENTITY_LABELS[entity] }, include: { mailboxes: true } });
+  return db.client.findUniqueOrThrow({ where: { id: entity }, include: { mailboxes: true } });
 }
 
-// The mailbox an entity sends from: the first one with SMTP set up.
+// The mailbox a client sends from: the first one with SMTP set up.
 export function sendingMailbox(client: EntityClient): Mailbox | null {
   return client.mailboxes.find((m) => m.provider === "IMAP" && m.smtpHost && (m.passwordEnc || m.oauthRefreshEnc)) ?? null;
+}
+
+// The client a page shows: the one asked for, otherwise the first one.
+export async function pickEntity(v: unknown): Promise<EntityInfo | null> {
+  return (await findEntity(v)) ?? (await listEntities())[0] ?? null;
 }

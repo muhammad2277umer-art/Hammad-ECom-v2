@@ -21,7 +21,7 @@ export async function readNewEmails(entity: Entity, handle: (m: InboxMessage) =>
   const mailbox = sendingMailbox(client);
   if (!mailbox?.imapHost) return { read: 0, skipped: "Gmail not connected" };
 
-  const key = settingKey(entity, "inbox");
+  const key = await settingKey(entity, "inbox");
   let lastUid = Number((await getSetting<{ last_uid?: number }>(key))?.last_uid ?? 0);
   const imap = await imapClient(mailbox);
   await connectImap(imap, mailbox.imapHost);

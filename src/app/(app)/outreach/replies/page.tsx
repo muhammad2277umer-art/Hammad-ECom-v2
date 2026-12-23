@@ -31,7 +31,7 @@ export default async function RepliesPage({ searchParams }: { searchParams: Sear
   const returnTo = `/outreach/replies?show=${show}`;
   return (
     <div>
-      <PageHeader title="Replies" subtitle="Replies, bounces and away messages read from both companies' Gmail inboxes." />
+      <PageHeader title="Replies" subtitle="Replies, bounces and away messages read from each client's mailbox." />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
       <OutreachNav current="replies" />
       <div className="mb-3 flex gap-1 text-xs">

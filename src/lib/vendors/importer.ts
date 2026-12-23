@@ -5,7 +5,7 @@ import { networkOf, profileUrl } from "@/lib/enrichment/social";
 import { domain as urlDomain, host as urlHost } from "@/lib/enrichment/url";
 import { nameKey } from "@/lib/outreach/contacts";
 import { countryFromDomain, countryFromInput } from "@/lib/outreach/countries";
-import { entityClient, entityForTier } from "@/lib/outreach/entities";
+import { findEntity } from "@/lib/outreach/entities";
 import { advanced } from "@/lib/outreach/status";
 import { addContact, type ContactState } from "./contact-store";
 
@@ -253,8 +253,6 @@ async function mergeRow(row: Row, name: string, defaultCountry: string | null, c
     if (!t) skipped++;
     else if (!cur.tier) {
       data.tier = cur.tier = t;
-      // The tier decides which company emails the brand.
-      data.clientId = (await entityClient(entityForTier(t)!)).id;
     } else if (cur.tier !== t) skipped++;
   }
 
@@ -357,10 +355,11 @@ async function recordHistory(vendorId: string, row: Row) {
     if (!sentOn) continue;
     const has = await db.outreachMessage.findFirst({ where: { vendorId, source: "HISTORY", step }, select: { id: true } });
     if (has) continue;
-    // Emails from the client's sheet were sent by AKZamZam unless the brand is another company's.
-    const client = await entityClient(entityForTier(v.tier) ?? "akzamzam");
+    // Emails from the sheet were sent by the brand's client, or AKZamZam when it has none.
+    const clientId = v.clientId ?? (await findEntity("akzamzam"))?.id;
+    if (!clientId) break;
     await db.outreachMessage.create({
-      data: { vendorId, clientId: client.id, source: "HISTORY", step, status: "SENT", sentAt: sentOn, toEmail: v.contacts[0]?.value ?? v.emails[0] ?? null },
+      data: { vendorId, clientId, source: "HISTORY", step, status: "SENT", sentAt: sentOn, toEmail: v.contacts[0]?.value ?? v.emails[0] ?? null },
     });
     added = true;
   }

@@ -5,7 +5,7 @@ import { Card, Flash, PageHeader, btnDanger, btnPrimary, btnSecondary, input, on
 import { db } from "@/lib/db";
 import { bestEmail } from "@/lib/outreach/contacts";
 import { countryLabel } from "@/lib/outreach/countries";
-import { ENTITIES, ENTITY_LABELS, ENTITY_SHORT, isEntity } from "@/lib/outreach/entities";
+import { findEntity, listEntities } from "@/lib/outreach/entities";
 import { suppressedSet } from "@/lib/outreach/vendor";
 
 export const dynamic = "force-dynamic";
@@ -15,16 +15,15 @@ export const maxDuration = 300;
 // discards the others and queues the email.
 export default async function ReviewDraftsPage({ searchParams }: { searchParams: SearchParams }) {
   const sp = await searchParams;
-  const e = one(sp.e);
-  const entity = isEntity(e) ? e : null;
+  const [picked, entities] = await Promise.all([findEntity(one(sp.e)), listEntities()]);
+  const entity = picked?.id ?? null;
   const skipped = (one(sp.skip) ?? "").split(",").filter(Boolean);
-  const clientIds = entity ? (await db.client.findMany({ where: { entityKey: entity }, select: { id: true } })).map((c) => c.id) : undefined;
-  const pendingWhere = { status: "PENDING" as const, ...(clientIds ? { clientId: { in: clientIds } } : {}) };
+  const pendingWhere = { status: "PENDING" as const, ...(entity ? { clientId: entity } : {}) };
   const [waiting, vendor] = await Promise.all([
     db.vendor.count({ where: { drafts: { some: pendingWhere } } }),
     db.vendor.findFirst({
       where: { drafts: { some: pendingWhere }, id: { notIn: skipped } },
-      include: { category: true, contacts: true, drafts: { where: { status: "PENDING" }, orderBy: { position: "asc" } } },
+      include: { category: true, contacts: true, client: { select: { name: true } }, drafts: { where: { status: "PENDING" }, orderBy: { position: "asc" } } },
       orderBy: { updatedAt: "asc" },
     }),
   ]);
@@ -39,10 +38,10 @@ export default async function ReviewDraftsPage({ searchParams }: { searchParams:
       <PageHeader title="Review drafts" subtitle={`${waiting} brand${waiting === 1 ? "" : "s"} waiting for review`} />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
       <OutreachNav current="drafts" />
-      <div className="mb-4 flex gap-1 text-xs">
-        <Link href="/outreach/drafts" className={`rounded-full px-3 py-1 font-semibold ${!entity ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>Both companies</Link>
-        {ENTITIES.map((x) => (
-          <Link key={x} href={`/outreach/drafts?e=${x}`} className={`rounded-full px-3 py-1 font-semibold ${x === entity ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>{ENTITY_SHORT[x]}</Link>
+      <div className="mb-4 flex flex-wrap gap-1 text-xs">
+        <Link href="/outreach/drafts" className={`rounded-full px-3 py-1 font-semibold ${!entity ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>All clients</Link>
+        {entities.map((x) => (
+          <Link key={x.id} href={`/outreach/drafts?e=${x.id}`} className={`rounded-full px-3 py-1 font-semibold ${x.id === entity ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-600"}`}>{x.name}</Link>
         ))}
       </div>
       {!vendor ? (
@@ -75,7 +74,7 @@ export default async function ReviewDraftsPage({ searchParams }: { searchParams:
             }
           >
             <dl className="grid gap-x-6 gap-y-2 text-sm md:grid-cols-4">
-              <div><dt className="text-xs text-slate-500">Sent by</dt><dd>{vendor.tier ? ENTITY_LABELS[vendor.tier === "HOT" ? "akzamzam" : "sm_kareem"] : "Choose a tier"}</dd></div>
+              <div><dt className="text-xs text-slate-500">Sent by</dt><dd>{vendor.client?.name ?? "Assign a client"}</dd></div>
               <div><dt className="text-xs text-slate-500">Will be sent to</dt><dd className={recipient ? "" : "text-rose-600"}>{recipient ?? "No sendable email"}</dd></div>
               <div><dt className="text-xs text-slate-500">Category</dt><dd>{vendor.category?.name ?? "—"}</dd></div>
               <div><dt className="text-xs text-slate-500">Country</dt><dd>{countryLabel(vendor.country) || "—"}</dd></div>

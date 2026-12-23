@@ -1,7 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { queueDrafts, runDraftQueue } from "@/lib/ai/draft-queue";
 import { runQueuedEnrichment } from "@/lib/enrichment/enricher";
-import { ENTITIES } from "@/lib/outreach/entities";
+import { entityIds } from "@/lib/outreach/entities";
 import { markNoReply } from "@/lib/outreach/followups";
 import { readNewEmails } from "@/lib/outreach/inbox";
 import { processInboxEmail } from "@/lib/outreach/replies";
@@ -15,7 +15,7 @@ export const maxDuration = 300;
 
 // Called every minute (by the Hostinger cron, or any cron service) with
 // "Authorization: Bearer CRON_SECRET" or ?secret=CRON_SECRET.
-// Sends at most one email per company, checks bounce rates, reads replies
+// Sends at most one email per client, checks bounce rates, reads replies
 // every 5 minutes, searches websites of vendors waiting for Find contacts, and once
 // a day marks silent brands "No reply".
 export async function GET(req: NextRequest) {
@@ -26,7 +26,8 @@ export async function GET(req: NextRequest) {
   const startedAt = Date.now();
   const now = new Date(startedAt);
   const results: Record<string, unknown> = {};
-  for (const entity of ENTITIES) {
+  const ids = await entityIds();
+  for (const entity of ids) {
     try {
       const sent = await sendNext(entity, now);
       const paused = sent?.status === "SENT" ? await checkBounceRate(entity, now) : false;
@@ -40,7 +41,7 @@ export async function GET(req: NextRequest) {
   const lastInbox = await getSetting<string>("outreach.inbox_checked_at");
   if (!lastInbox || now.getTime() - Date.parse(lastInbox) >= 4.5 * 60_000) {
     await putSetting("outreach.inbox_checked_at", now.toISOString());
-    for (const entity of ENTITIES) {
+    for (const entity of ids) {
       try {
         results[`${entity}_inbox`] = await readNewEmails(entity, async (m) => void (await processInboxEmail(m)));
       } catch (err) {
@@ -52,7 +53,7 @@ export async function GET(req: NextRequest) {
   const today = now.toISOString().slice(0, 10);
   if (now.getUTCHours() >= 6 && (await getSetting<string>("outreach.no_reply_marked_on")) !== today) {
     await putSetting("outreach.no_reply_marked_on", today);
-    for (const entity of ENTITIES) results[`${entity}_no_reply`] = await markNoReply(entity, now);
+    for (const entity of ids) results[`${entity}_no_reply`] = await markNoReply(entity, now);
   }
 
   // Website and contact searches for waiting vendors, with what is left of the minute.

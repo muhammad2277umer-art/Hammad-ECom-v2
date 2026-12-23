@@ -1,6 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/lib/db";
-import { DEFAULT_COMPANY_NAME, isEntity } from "@/lib/outreach/entities";
 import { loadProfile } from "@/lib/outreach/settings";
 import { unsubscribeVendor } from "@/lib/outreach/vendor";
 
@@ -15,8 +14,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 async function find(token: string) {
   const m = await db.outreachMessage.findUnique({ where: { trackingToken: token }, include: { client: true } });
   if (!m) return null;
-  const entity = m.client.entityKey;
-  const company = isEntity(entity) ? (await loadProfile(entity)).companyName || DEFAULT_COMPANY_NAME[entity] : m.client.name;
+  const company = (await loadProfile(m.client.id)).companyName || m.client.name;
   return { m, company };
 }
 

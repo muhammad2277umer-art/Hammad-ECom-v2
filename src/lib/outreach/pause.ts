@@ -1,5 +1,5 @@
 import { db } from "../db";
-import { ENTITIES, ENTITY_LABELS, entityClient, type Entity } from "./entities";
+import { entityClient, entityIds, entityName, type Entity } from "./entities";
 import { notifyTeam } from "./notify";
 import { loadSending, saveSending } from "./settings";
 
@@ -13,16 +13,16 @@ export async function recentBounces(entity: Entity, now = new Date()) {
   return { sent, bounced };
 }
 
-// Stops sending at once: by hand for both companies, or by itself for one when
+// Stops sending at once: by hand for every client, or by itself for one when
 // too many recent emails bounce (a high bounce rate gets the Gmail blocked).
 // Only an admin switching sending back on restarts it.
 export async function emergencyPause(reason: string, entity?: Entity, now = new Date()) {
-  for (const e of entity ? [entity] : ENTITIES) {
+  for (const e of entity ? [entity] : await entityIds()) {
     const s = await loadSending(e);
     await saveSending(e, { ...s, enabled: false, pausedReason: reason, pausedAt: now.toISOString() });
   }
   await notifyTeam(
-    entity ? `Emergency pause: ${ENTITY_LABELS[entity]} sending stopped` : "Emergency pause: all sending stopped",
+    entity ? `Emergency pause: ${await entityName(entity)} sending stopped` : "Emergency pause: all sending stopped",
     `${reason}\nNothing is sent until an admin switches sending on again on Outreach > Sending.`,
     "/outreach/sending",
   );
