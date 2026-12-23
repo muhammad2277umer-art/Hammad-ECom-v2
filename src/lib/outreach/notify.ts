@@ -18,7 +18,7 @@ export async function notifyTeam(subject: string, text: string, path = "/outreac
       const mailbox = sendingMailbox(await entityClient(entity));
       if (!mailbox) continue;
       const s = await loadSending(entity);
-      await smtpTransport(mailbox).sendMail({ from: { name: s.fromName || "CRM", address: s.fromEmail || mailbox.address }, to, subject, text: body });
+      await (await smtpTransport(mailbox)).sendMail({ from: { name: s.fromName || "CRM", address: s.fromEmail || mailbox.address }, to, subject, text: body });
       return;
     }
   } catch (err) {

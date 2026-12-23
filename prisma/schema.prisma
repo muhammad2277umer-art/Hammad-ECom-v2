@@ -275,6 +275,8 @@ model Mailbox {
   smtpPort     Int?
   username     String?
   passwordEnc  String?
+  // Google refresh token (encrypted) for mailboxes connected with "Sign in with Google".
+  oauthRefreshEnc String?
   sentFolder   String?
   draftsFolder String?
   lastSyncedAt DateTime?

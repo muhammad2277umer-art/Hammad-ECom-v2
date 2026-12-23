@@ -1,7 +1,5 @@
-import { ImapFlow } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
-import { decrypt } from "../crypto";
-import { connectImap } from "../mail/imap";
+import { connectImap, imapClient } from "../mail/imap";
 import { entityClient, sendingMailbox, settingKey, type Entity } from "./entities";
 import type { InboxMessage } from "./inbox-message";
 import { getSetting, putSetting } from "./settings";
@@ -25,14 +23,7 @@ export async function readNewEmails(entity: Entity, handle: (m: InboxMessage) =>
 
   const key = settingKey(entity, "inbox");
   let lastUid = Number((await getSetting<{ last_uid?: number }>(key))?.last_uid ?? 0);
-  const port = mailbox.imapPort ?? 993;
-  const imap = new ImapFlow({
-    host: mailbox.imapHost,
-    port,
-    secure: port === 993,
-    auth: { user: mailbox.username || mailbox.address, pass: decrypt(mailbox.passwordEnc!) },
-    logger: false,
-  });
+  const imap = await imapClient(mailbox);
   await connectImap(imap, mailbox.imapHost);
   let read = 0;
   try {
