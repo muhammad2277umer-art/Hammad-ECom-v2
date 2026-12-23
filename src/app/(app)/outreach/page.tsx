@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { entityClient, isTestMode, pickEntity, sendingMailbox } from "@/lib/outreach/entities";
 import { recentBounces } from "@/lib/outreach/pause";
 import { dailyCap, isPaused, isSendingComplete, loadSending } from "@/lib/outreach/settings";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ export default async function OutreachPage({ searchParams }: { searchParams: Sea
         actions={
           <form action={pauseAllSending}>
             <input type="hidden" name="returnTo" value={returnTo} />
-            <button className={btnDanger}>Emergency pause (all clients)</button>
+            <SubmitButton className={btnDanger} pendingText="Pausing…">Emergency pause (all clients)</SubmitButton>
           </form>
         }
       />
@@ -120,7 +121,7 @@ export default async function OutreachPage({ searchParams }: { searchParams: Sea
                       <form action={cancelOutreachMessage} className="mt-1">
                         <input type="hidden" name="id" value={m.id} />
                         <input type="hidden" name="returnTo" value={returnTo} />
-                        <button className="text-xs text-rose-600 hover:underline">Cancel</button>
+                        <SubmitButton className="inline-flex items-center text-xs text-rose-600 hover:underline disabled:opacity-50" pendingText="Cancelling…">Cancel</SubmitButton>
                       </form>
                     )}
                   </td>

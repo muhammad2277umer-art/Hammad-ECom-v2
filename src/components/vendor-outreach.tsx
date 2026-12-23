@@ -12,6 +12,7 @@ import { COUNTRIES } from "@/lib/outreach/countries";
 import { entityForVendor } from "@/lib/outreach/entities";
 import { OUTREACH_STATUS_LABELS, OUTREACH_STATUS_STYLES } from "@/lib/outreach/status";
 import { suppressedSet } from "@/lib/outreach/vendor";
+import { SubmitButton } from "@/components/submit-button";
 
 const BUSINESS_TYPES = ["brand", "supplier", "manufacturer", "wholesaler", "vendor", "distributor", "reseller"];
 const CONFIDENCE_STYLE = { HIGH: "text-emerald-700", MEDIUM: "text-indigo-700", LOW: "text-rose-600", UNVERIFIED: "text-slate-500" } as const;
@@ -49,13 +50,13 @@ export async function VendorOutreach({ vendorId }: { vendorId: string }) {
             <form action={findContacts}>
               <input type="hidden" name="vendorId" value={v.id} />
               <input type="hidden" name="returnTo" value={here} />
-              <button className={btnSecondary} disabled={searching}>{searching ? "Searching…" : "Find website & contacts"}</button>
+              <SubmitButton className={btnSecondary} disabled={searching} pendingText="Starting…">{searching ? "Searching…" : "Find website & contacts"}</SubmitButton>
             </form>
             {v.drafts.length > 0 && <Link href="/outreach/drafts" className={btnSecondary}>Review {v.drafts.length} drafts</Link>}
             <form action={requestDrafts}>
               <input type="hidden" name="vendorId" value={v.id} />
               <input type="hidden" name="returnTo" value={here} />
-              <button className={btnPrimary} disabled={!entity}>Write AI drafts</button>
+              <SubmitButton className={btnPrimary} disabled={!entity} pendingText="Starting…">Write AI drafts</SubmitButton>
             </form>
             {v.outreachStatus !== "DO_NOT_CONTACT" && (
               <form action={vendorDoNotContact}>

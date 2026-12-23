@@ -9,6 +9,7 @@ import { MessageList } from "@/components/messages";
 import { OutreachDashboard } from "@/components/outreach-dashboard";
 import { WelcomeBanner } from "@/components/welcome-banner";
 import { Card, Flash, PageHeader, Stat, StatusBadge, btnPrimary, btnSecondary, fmtDate, one, type SearchParams } from "@/components/ui";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -60,7 +61,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
         actions={
           outreach && <form action={syncAll}>
             <input type="hidden" name="returnTo" value="/" />
-            <button className={btnSecondary}>Sync all mailboxes</button>
+            <SubmitButton className={btnSecondary} pendingText="Syncing…">Sync all mailboxes</SubmitButton>
           </form>
         }
       />
@@ -88,7 +89,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
             due.length > 0 && (
               <form action={writeAllFollowUps}>
                 <input type="hidden" name="returnTo" value="/" />
-                <button className={btnPrimary}>Write all follow-up drafts</button>
+                <SubmitButton className={btnPrimary} pendingText="Writing drafts…">Write all follow-up drafts</SubmitButton>
               </form>
             )
           }
@@ -121,7 +122,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Search
                         <form action={writeFollowUp}>
                           <input type="hidden" name="vendorId" value={b.id} />
                           <input type="hidden" name="returnTo" value="/" />
-                          <button className={btnSecondary}>Write follow-up draft</button>
+                          <SubmitButton className={btnSecondary} pendingText="Writing…">Write follow-up draft</SubmitButton>
                         </form>
                       </td>
                     </tr>

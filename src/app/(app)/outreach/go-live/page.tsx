@@ -5,6 +5,7 @@ import { Card, Flash, PageHeader, btnDanger, btnSecondary, fmtDateTime, one, typ
 import { goLiveReport } from "@/lib/outreach/go-live";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
 import { requirePageRole } from "@/lib/session";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -119,11 +120,11 @@ export default async function GoLivePage({ searchParams }: { searchParams: Searc
               <div className="flex flex-wrap gap-2">
                 <form action={undoTestOutreach}>
                   <input type="hidden" name="requeue" value="1" />
-                  <button className={btnSecondary}>Reset {resettable.length} and put first emails back in the queue</button>
+                  <SubmitButton className={btnSecondary} pendingText="Resetting…">Reset {resettable.length} and put first emails back in the queue</SubmitButton>
                 </form>
                 <form action={undoTestOutreach}>
                   <input type="hidden" name="requeue" value="0" />
-                  <button className={btnDanger}>Reset {resettable.length} and cancel their emails</button>
+                  <SubmitButton className={btnDanger} pendingText="Resetting…">Reset {resettable.length} and cancel their emails</SubmitButton>
                 </form>
               </div>
             )}

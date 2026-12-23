@@ -5,6 +5,7 @@ import { Card, Field, Flash, PageHeader, btnPrimary, input, one, type SearchPara
 import { redirect } from "next/navigation";
 import { pickEntity } from "@/lib/outreach/entities";
 import { MAX_FOLLOW_UPS, isPaused, loadProfile, loadSending } from "@/lib/outreach/settings";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 
@@ -73,7 +74,7 @@ export default async function SendingPage({ searchParams }: { searchParams: Sear
             <input type="checkbox" name="autoWriteDrafts" defaultChecked={p.autoWriteDrafts} /> Write drafts automatically for new brands (costs AI credits)
           </label>
         </Card>
-        <button className={btnPrimary}>Save settings</button>
+        <SubmitButton className={btnPrimary} pendingText="Saving…">Save settings</SubmitButton>
       </form>
     </div>
   );

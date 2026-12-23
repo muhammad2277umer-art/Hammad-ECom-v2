@@ -7,6 +7,7 @@ import { bestEmail } from "@/lib/outreach/contacts";
 import { countryLabel } from "@/lib/outreach/countries";
 import { findEntity, listEntities } from "@/lib/outreach/entities";
 import { suppressedSet } from "@/lib/outreach/vendor";
+import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -63,12 +64,12 @@ export default async function ReviewDraftsPage({ searchParams }: { searchParams:
                 <form action={requestDrafts}>
                   <input type="hidden" name="vendorId" value={vendor.id} />
                   <input type="hidden" name="returnTo" value={returnTo} />
-                  <button className={btnSecondary}>Write new drafts</button>
+                  <SubmitButton className={btnSecondary} pendingText="Starting…">Write new drafts</SubmitButton>
                 </form>
                 <form action={discardDrafts}>
                   <input type="hidden" name="vendorId" value={vendor.id} />
                   <input type="hidden" name="returnTo" value={returnTo} />
-                  <button className={btnDanger}>Discard all</button>
+                  <SubmitButton className={btnDanger} pendingText="Discarding…">Discard all</SubmitButton>
                 </form>
               </div>
             }
@@ -93,8 +94,8 @@ export default async function ReviewDraftsPage({ searchParams }: { searchParams:
                   <input name="subject" defaultValue={d.subject} className={input} />
                   <textarea name="body" defaultValue={d.body} rows={16} className={`${input} font-[inherit] text-sm`} />
                   <div className="flex gap-2">
-                    <button formAction={approveDraft} className={btnPrimary}>Approve this email</button>
-                    <button formAction={saveDraftEdit} className={btnSecondary}>Save changes</button>
+                    <SubmitButton formAction={approveDraft} className={btnPrimary} pendingText="Approving…">Approve this email</SubmitButton>
+                    <SubmitButton formAction={saveDraftEdit} className={btnSecondary} pendingText="Saving…">Save changes</SubmitButton>
                   </div>
                   <p className="text-xs text-slate-400">{d.body.split(/\s+/).filter(Boolean).length} words{d.editedAt ? " · edited" : ""}</p>
                 </form>

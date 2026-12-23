@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { EmailMessage, Mailbox, Vendor } from "@prisma/client";
 import { deleteDraft, saveDraft, sendDraft } from "@/app/actions";
 import { btnDanger, btnPrimary, btnSecondary, fmtDateTime, input } from "./ui";
+import { SubmitButton } from "@/components/submit-button";
 
 type Msg = EmailMessage & { vendor?: Pick<Vendor, "id" | "name"> | null; mailbox?: Pick<Mailbox, "address"> | null };
 
@@ -47,9 +48,9 @@ function DraftEditor({ m, returnTo, showMailbox }: { m: Msg; returnTo: string; s
         <input name="subject" defaultValue={m.subject} className={input} aria-label="Subject" />
         <textarea name="body" defaultValue={m.body} rows={12} className={`${input} font-mono text-xs`} aria-label="Body" />
         <div className="flex flex-wrap gap-2">
-          <button formAction={sendDraft} className={btnPrimary}>Send</button>
-          <button formAction={saveDraft} className={btnSecondary}>Save draft</button>
-          <button formAction={deleteDraft} className={btnDanger}>Delete</button>
+          <SubmitButton formAction={sendDraft} className={btnPrimary} pendingText="Sending…">Send</SubmitButton>
+          <SubmitButton formAction={saveDraft} className={btnSecondary} pendingText="Saving…">Save draft</SubmitButton>
+          <SubmitButton formAction={deleteDraft} className={btnDanger} pendingText="Deleting…">Delete</SubmitButton>
         </div>
       </form>
     </details>

@@ -3,6 +3,7 @@ import type { EmailMessage, LeadStatus, Mailbox, Prisma, Vendor } from "@prisma/
 import { db } from "./db";
 import { FOLLOW_UP_AFTER_DAYS, STATUS_LABELS } from "./constants";
 import { followUpDraft, outreachDraft } from "./drafts";
+import { claim, release, withLock } from "./lock";
 import { adapterFor } from "./mail";
 import type { OutgoingMessage } from "./mail/types";
 
@@ -88,10 +89,35 @@ export async function changeStatus(vendorId: string, status: LeadStatus, reason?
   ]);
 }
 
-async function storeDraft(mailbox: Mailbox, data: Omit<Prisma.EmailMessageUncheckedCreateInput, "mailboxId" | "folder" | "messageId" | "fromAddress">) {
+class DraftAlreadyWaiting extends Error {}
+
+const draftKey = (vendorId: string, kind: string) => `draft:${vendorId}:${kind}`;
+
+// One unsent draft of each kind per vendor: a repeated click (or a second tab)
+// finds the draft the first one wrote instead of making another.
+async function draftWaiting(vendorId: string, kind: "OUTREACH" | "FOLLOW_UP", tx: Prisma.TransactionClient = db) {
+  return tx.emailMessage.findFirst({ where: { vendorId, kind, folder: "DRAFT" }, select: { id: true } });
+}
+
+function alreadyWaiting(kind: "OUTREACH" | "FOLLOW_UP") {
+  return new DraftAlreadyWaiting(
+    kind === "OUTREACH"
+      ? "A draft for this vendor is already waiting on its Emails tab. Send or delete it before writing another."
+      : "A follow-up draft for this vendor is already waiting on its Emails tab.",
+  );
+}
+
+async function storeDraft(
+  mailbox: Mailbox,
+  data: Omit<Prisma.EmailMessageUncheckedCreateInput, "mailboxId" | "folder" | "messageId" | "fromAddress"> & { vendorId: string; kind: "OUTREACH" | "FOLLOW_UP" },
+) {
   const messageId = newMessageId(mailbox);
-  const draft = await db.emailMessage.create({
-    data: { ...data, mailboxId: mailbox.id, folder: "DRAFT", messageId, fromAddress: mailbox.address },
+  // Writing the text can take a while, so check again under the lock before saving.
+  const draft = await withLock(draftKey(data.vendorId, data.kind), async (tx) => {
+    if (await draftWaiting(data.vendorId, data.kind, tx)) throw alreadyWaiting(data.kind);
+    return tx.emailMessage.create({
+      data: { ...data, mailboxId: mailbox.id, folder: "DRAFT", messageId, fromAddress: mailbox.address },
+    });
   });
   const { uid } = await adapterFor(mailbox).saveDraft(mailbox, toOutgoing(mailbox, draft));
   if (uid) return db.emailMessage.update({ where: { id: draft.id }, data: { imapUid: uid } });
@@ -100,6 +126,7 @@ async function storeDraft(mailbox: Mailbox, data: Omit<Prisma.EmailMessageUnchec
 
 export async function writeOutreachDraft(vendorId: string) {
   const { vendor, mailbox, to } = await loadVendorForDraft(vendorId);
+  if (await draftWaiting(vendorId, "OUTREACH")) throw alreadyWaiting("OUTREACH");
   const content = await outreachDraft(vendor, mailbox);
   return storeDraft(mailbox, {
     vendorId: vendor.id,
@@ -134,8 +161,9 @@ export async function writeFollowUpDraft(vendorId: string) {
 }
 
 export async function updateDraft(id: string, data: { toAddress: string; subject: string; body: string }) {
-  const draft = await db.emailMessage.findUniqueOrThrow({ where: { id }, include: { mailbox: true } });
-  if (draft.folder !== "DRAFT") throw new Error("Only drafts can be edited.");
+  const draft = await db.emailMessage.findUnique({ where: { id }, include: { mailbox: true } });
+  if (!draft) throw new Error("This draft no longer exists. It may have been sent or deleted already.");
+  if (draft.folder !== "DRAFT") throw new Error("This email was already sent, so it can't be edited.");
   const adapter = adapterFor(draft.mailbox);
   await adapter.deleteDraft(draft.mailbox, draft.messageId);
   const updated = await db.emailMessage.update({ where: { id }, data });
@@ -144,8 +172,9 @@ export async function updateDraft(id: string, data: { toAddress: string; subject
 }
 
 export async function deleteDraft(id: string) {
-  const draft = await db.emailMessage.findUniqueOrThrow({ where: { id }, include: { mailbox: true } });
-  if (draft.folder !== "DRAFT") throw new Error("Only drafts can be deleted.");
+  const draft = await db.emailMessage.findUnique({ where: { id }, include: { mailbox: true } });
+  if (!draft) throw new Error("This draft was already deleted.");
+  if (draft.folder !== "DRAFT") throw new Error("This email was already sent, so it can't be deleted here.");
   await adapterFor(draft.mailbox).deleteDraft(draft.mailbox, draft.messageId);
   await db.emailMessage.delete({ where: { id } });
 }
@@ -172,17 +201,24 @@ async function applyReply(vendorId: string, date: Date) {
   if (vendor.status === "EMAILED") await changeStatus(vendorId, "FOLLOW_UP", "Vendor replied");
 }
 
-export async function sendDraft(id: string) {
-  const draft = await db.emailMessage.findUniqueOrThrow({ where: { id }, include: { mailbox: true } });
-  if (draft.folder !== "DRAFT") throw new Error("This message was already sent.");
-  const adapter = adapterFor(draft.mailbox);
-  await adapter.send(draft.mailbox, toOutgoing(draft.mailbox, draft));
-  await adapter.deleteDraft(draft.mailbox, draft.messageId).catch(() => {});
-  const now = new Date();
-  const sent = await db.emailMessage.update({
-    where: { id },
-    data: { folder: "SENT", date: now, imapUid: null },
-  });
+// Pressing Send twice sends one email: the second request finds the first one
+// still sending (or the message already sent) and stops.
+export async function sendDraft(id: string, edits?: { toAddress: string; subject: string; body: string }) {
+  if (!(await claim(`send.${id}`, 120_000))) throw new Error("This email is already being sent.");
+  let sent: EmailMessage, now: Date, draft: EmailMessage & { mailbox: Mailbox };
+  try {
+    const found = await db.emailMessage.findUnique({ where: { id }, include: { mailbox: true } });
+    if (!found) throw new Error("This draft no longer exists. It may have been sent or deleted already.");
+    if (found.folder !== "DRAFT") throw new Error("This email was already sent.");
+    // Edits made in the form go out with the email; the mailbox copy of the draft is removed below.
+    draft = edits ? await db.emailMessage.update({ where: { id }, data: edits, include: { mailbox: true } }) : found;
+    await adapterFor(draft.mailbox).send(draft.mailbox, toOutgoing(draft.mailbox, draft));
+    now = new Date();
+    sent = await db.emailMessage.update({ where: { id }, data: { folder: "SENT", date: now, imapUid: null } });
+  } finally {
+    await release(`send.${id}`);
+  }
+  await adapterFor(draft.mailbox).deleteDraft(draft.mailbox, draft.messageId).catch(() => {});
   if (sent.vendorId) await applySent(sent.vendorId, now);
   return sent;
 }
