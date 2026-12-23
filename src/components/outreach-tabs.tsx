@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { listEntities, type Entity } from "@/lib/outreach/entities";
 
-export async function OutreachNav({ current, entity }: { current: "queue" | "drafts" | "replies" | "sending" | "dnc"; entity?: Entity }) {
+export async function OutreachNav({ current, entity }: { current: "queue" | "drafts" | "replies" | "sending" | "dnc" | "golive"; entity?: Entity }) {
   const e = entity ? `?e=${entity}` : "";
   const tabs = [
     { key: "queue", label: "Emails", href: `/outreach${e}` },
@@ -9,6 +9,7 @@ export async function OutreachNav({ current, entity }: { current: "queue" | "dra
     { key: "replies", label: "Replies", href: "/outreach/replies" },
     { key: "sending", label: "Sending settings", href: `/outreach/sending${e}` },
     { key: "dnc", label: "Do not contact", href: "/outreach/do-not-contact" },
+    { key: "golive", label: "Go live", href: "/outreach/go-live" },
   ];
   const clients = entity && (current === "queue" || current === "sending") ? await listEntities() : [];
   return (

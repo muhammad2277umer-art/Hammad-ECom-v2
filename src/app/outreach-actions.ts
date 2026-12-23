@@ -12,6 +12,7 @@ import { back, runAction, str } from "@/lib/form";
 import { entityForVendor, findEntity, type Entity } from "@/lib/outreach/entities";
 import { notifyTeam } from "@/lib/outreach/notify";
 import { CannotQueueEmail, queueFirstEmail } from "@/lib/outreach/queue";
+import { undoTestSends } from "@/lib/outreach/go-live";
 import { emergencyPause } from "@/lib/outreach/pause";
 import { MAX_FOLLOW_UPS, loadProfile, loadSending, saveProfile, saveSending } from "@/lib/outreach/settings";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
@@ -89,6 +90,18 @@ export async function pauseAllSending(form: FormData) {
     await emergencyPause(str(form, "reason") ?? "Paused by hand.");
     revalidatePath("/outreach", "layout");
   }, "All sending is paused");
+}
+
+export async function undoTestOutreach(form: FormData) {
+  return runAction(back(form, "/outreach/go-live"), async () => {
+    await requireRole("ADMIN");
+    const requeue = str(form, "requeue") === "1";
+    const n = await undoTestSends(requeue);
+    revalidatePath("/outreach", "layout");
+    return n === 0
+      ? "No brands needed resetting"
+      : `${n} brand${n === 1 ? "" : "s"} reset to Not contacted${requeue ? "; their first emails are back in the queue" : "; their test emails were cancelled"}`;
+  });
 }
 
 export async function cancelOutreachMessage(form: FormData) {
