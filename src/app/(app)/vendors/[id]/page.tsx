@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pricesByWindow, stockRatesByWindow, windowsText } from "@/lib/product-metrics";
 import { notFound } from "next/navigation";
 import {
   addActivity, deleteActivity, deleteDocument, deletePortal, deleteProduct, deletePurchaseItem, deleteVendor,
@@ -226,11 +227,12 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
       {tab === "products" && !productsLocked && (
         <div className="space-y-6">
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white shadow-sm">
-            <table className="w-full min-w-[1300px] text-sm">
+            <table className="w-full min-w-[1500px] text-sm">
               <thead className="bg-slate-50 text-left text-xs text-slate-500">
                 <tr>
-                  <th className={th}>ASIN</th><th className={th}>Sub-niche</th><th className={th}>BSR</th><th className={th}>Price</th>
-                  <th className={th}>Monthly sales</th><th className={th}>Amazon stock rate</th><th className={th}>Dominant seller</th>
+                  <th className={th}>ASIN</th><th className={th}>Sub-niche</th><th className={th}>BSR</th><th className={th}>Price (30/60/90 days)</th>
+                  <th className={th}>Monthly sales</th><th className={th}>FBA fees</th><th className={th}>Pack of</th>
+                  <th className={th}>AMZ stock rate (30/60/90 days)</th><th className={th}>DSR</th>
                   <th className={th}>A+</th><th className={th}>Reviews</th><th className={th}>Rating</th><th className={th}>Marketplace profile</th>
                   <th className={th}>Forecast purchase</th><th className={th} />
                 </tr>
@@ -243,10 +245,12 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
                     </td>
                     <td className={td}>{p.subNiche}</td>
                     <td className={td}>{numFmt(p.bsr)}{p.bsr !== null && periodTag(p.bsrDays)}</td>
-                    <td className={td}>{money(p.price)}{p.price !== null && periodTag(p.priceDays)}</td>
+                    <td className={`${td} whitespace-nowrap`}>{windowsText(pricesByWindow(p), money)}</td>
                     <td className={td}>{numFmt(p.monthlySales)}</td>
-                    <td className={td}>{numFmt(p.amazonStockRate, "%")}{p.amazonStockRate !== null && periodTag(p.amazonStockRateDays)}</td>
-                    <td className={td}>{numFmt(p.dominantSellerPct, "%")}{p.dominantSellerPct !== null && periodTag(p.dominantSellerDays)}</td>
+                    <td className={td}>{money(p.fbaFees)}</td>
+                    <td className={td}>{numFmt(p.packOf)}</td>
+                    <td className={`${td} whitespace-nowrap`}>{windowsText(stockRatesByWindow(p), (x) => numFmt(x, "%"))}</td>
+                    <td className={td}>{numFmt(p.dominantSellerPct, "%")}</td>
                     <td className={td}>{p.aPlus === null ? "" : p.aPlus ? "Yes" : "No"}</td>
                     <td className={td}>{numFmt(p.reviews)}</td>
                     <td className={td}>{p.rating !== null ? `${p.rating} ★` : ""}</td>
@@ -261,7 +265,7 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
                   </tr>
                 ))}
                 {vendor.products.length === 0 && (
-                  <tr><td colSpan={13} className="px-3 py-6 text-center text-slate-500">No products yet. Add the first one below.</td></tr>
+                  <tr><td colSpan={15} className="px-3 py-6 text-center text-slate-500">No products yet. Add the first one below.</td></tr>
                 )}
               </tbody>
             </table>
@@ -288,8 +292,8 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
             ["Emails", vendor.emails, (v: string) => <a href={`mailto:${v}`} className="text-indigo-600 hover:underline">{v}</a>],
             ["Contact numbers", vendor.phones, (v: string) => <a href={`tel:${v.replace(/[^\d+]/g, "")}`} className="text-indigo-600 hover:underline">{v}</a>],
             ["Website links", vendor.websites, (v: string) => <ExtLink href={v} />],
-            ["Social media links", [vendor.facebook, vendor.instagram, vendor.tiktok, ...vendor.socials].filter((x): x is string => !!x), (v: string) => <ExtLink href={v} />],
-            ["Marketplace profiles", vendor.marketplaceProfiles, (v: string) => <ExtLink href={v} />],
+            ["Social media links", [vendor.linkedin, vendor.facebook, vendor.instagram, vendor.tiktok, ...vendor.socials].filter((x): x is string => !!x), (v: string) => <ExtLink href={v} />],
+            ["Marketplace profiles", [vendor.amazonProfile, vendor.tiktokShopProfile, vendor.walmartProfile, vendor.ebayProfile, ...vendor.marketplaceProfiles].filter((x): x is string => !!x), (v: string) => <ExtLink href={v} />],
           ] as const).map(([title, values, render]) => (
             <Card key={title} title={title}>
               {values.length ? (

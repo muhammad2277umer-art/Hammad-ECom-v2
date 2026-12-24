@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pricesByWindow, sizeText, stockRatesByWindow, windowsText } from "@/lib/product-metrics";
 import { notFound } from "next/navigation";
 import { deleteProduct } from "@/app/actions";
 import { pageVendorGuard, productVendorScope } from "@/lib/access";
@@ -58,13 +59,17 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
         <Card title="Research">
           <dl className="grid grid-cols-2 gap-3">
             <Info label="BSR" value={withDays(numFmt(product.bsr), product.bsrDays)} />
-            <Info label="Price" value={withDays(money(product.price), product.priceDays)} />
-            <Info label="Monthly sales" value={numFmt(product.monthlySales)} />
-            <Info label="Amazon stock rate" value={withDays(numFmt(product.amazonStockRate, "%"), product.amazonStockRateDays)} />
-            <Info label="Dominant seller" value={withDays(numFmt(product.dominantSellerPct, "%"), product.dominantSellerDays)} />
-            <Info label="A+ content" value={product.aPlus === null ? "" : product.aPlus ? "Yes" : "No"} />
-            <Info label="Reviews" value={numFmt(product.reviews)} />
+            <Info label="Size (L x W x H)" value={sizeText(product)} />
             <Info label="Rating" value={product.rating !== null ? `${product.rating} ★` : ""} />
+            <Info label="Reviews" value={numFmt(product.reviews)} />
+            <Info label="Price (30/60/90 days)" value={windowsText(pricesByWindow(product), money)} />
+            <Info label="AMZ stock rate (30/60/90 days)" value={windowsText(stockRatesByWindow(product), (x) => numFmt(x, "%"))} />
+            <Info label="DSR" value={numFmt(product.dominantSellerPct, "%")} />
+            <Info label="Seller ID" value={product.sellerId ?? ""} />
+            <Info label="Monthly sales" value={numFmt(product.monthlySales)} />
+            <Info label="FBA fees" value={money(product.fbaFees)} />
+            <Info label="Pack of" value={numFmt(product.packOf)} />
+            <Info label="A+ content" value={product.aPlus === null ? "" : product.aPlus ? "Yes" : "No"} />
             <Info label="Forecast purchase" value={numFmt(product.forecastPurchase)} />
             <Info label="Updated" value={fmtDateTime(product.updatedAt)} />
           </dl>
@@ -90,7 +95,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
                 {sameAsin.map((o) => (
                   <li key={o.id}>
                     <Link href={`/products/${o.id}`} className="text-indigo-600 hover:underline">{o.vendor.name}</Link>
-                    <span className="text-xs text-slate-500"> · {VENDOR_LABELS[o.vendor.type]}{o.price !== null && ` · ${money(o.price)}`}</span>
+                    <span className="text-xs text-slate-500"> · {VENDOR_LABELS[o.vendor.type]}{pricesByWindow(o)[30] !== null && ` · ${money(pricesByWindow(o)[30])}`}</span>
                   </li>
                 ))}
               </ul>

@@ -82,17 +82,27 @@ export function ResearchForm({ vendor }: { vendor: Vendor }) {
           <textarea name="websites" rows={3} defaultValue={list("websites")} placeholder="vendor.com" className={input} />
         </Field>
       </div>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="LinkedIn"><input name="linkedin" defaultValue={vendor.linkedin ?? ""} placeholder="linkedin.com/company/vendor" className={input} /></Field>
         <Field label="Facebook"><input name="facebook" defaultValue={vendor.facebook ?? ""} placeholder="facebook.com/vendor" className={input} /></Field>
         <Field label="Instagram"><input name="instagram" defaultValue={vendor.instagram ?? ""} placeholder="instagram.com/vendor" className={input} /></Field>
         <Field label="TikTok"><input name="tiktok" defaultValue={vendor.tiktok ?? ""} placeholder="tiktok.com/@vendor" className={input} /></Field>
       </div>
+      <div>
+        <div className="mb-1.5 text-xs font-semibold text-slate-700">Marketplace profiles</div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field label="Amazon"><input name="amazonProfile" defaultValue={vendor.amazonProfile ?? ""} placeholder="amazon.com/stores/vendor" className={input} /></Field>
+          <Field label="TikTok Shop"><input name="tiktokShopProfile" defaultValue={vendor.tiktokShopProfile ?? ""} placeholder="tiktok.com/@vendor/shop" className={input} /></Field>
+          <Field label="Walmart"><input name="walmartProfile" defaultValue={vendor.walmartProfile ?? ""} placeholder="walmart.com/seller/..." className={input} /></Field>
+          <Field label="eBay"><input name="ebayProfile" defaultValue={vendor.ebayProfile ?? ""} placeholder="ebay.com/str/vendor" className={input} /></Field>
+        </div>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Other social links (one per line)">
-          <textarea name="socials" rows={3} defaultValue={list("socials")} placeholder="linkedin.com/company/vendor" className={input} />
+          <textarea name="socials" rows={3} defaultValue={list("socials")} placeholder="youtube.com/@vendor" className={input} />
         </Field>
-        <Field label="Marketplace profiles (one per line)">
-          <textarea name="marketplaceProfiles" rows={3} defaultValue={list("marketplaceProfiles")} placeholder="amazon.com/stores/vendor" className={input} />
+        <Field label="Other marketplace profiles (one per line)">
+          <textarea name="marketplaceProfiles" rows={3} defaultValue={list("marketplaceProfiles")} placeholder="etsy.com/shop/vendor" className={input} />
         </Field>
       </div>
       <Field label="Notes">
