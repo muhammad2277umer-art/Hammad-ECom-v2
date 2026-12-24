@@ -138,6 +138,12 @@ model Vendor {
   facebook            String?
   instagram           String?
   tiktok              String?
+  linkedin            String?
+  // One box per main marketplace; anything else goes in marketplaceProfiles.
+  amazonProfile       String?
+  tiktokShopProfile   String?
+  walmartProfile      String?
+  ebayProfile         String?
   marketplaceProfiles String[]          @default([])
   huntedById          String?
   huntedBy            User?             @relation("VendorHunter", fields: [huntedById], references: [id], onDelete: SetNull)
@@ -226,6 +232,21 @@ model Product {
   rating              Float?
   marketplaceProfile  String?
   forecastPurchase    Int?
+  // Product page layout from 2026-12-24: size, fixed 30/60/90-day windows for
+  // price and Amazon stock rate, seller and fee details. Older products keep
+  // their single price/amazonStockRate value with its window above.
+  lengthIn            Float?
+  widthIn             Float?
+  heightIn            Float?
+  price30             Decimal? @db.Decimal(12, 2)
+  price60             Decimal? @db.Decimal(12, 2)
+  price90             Decimal? @db.Decimal(12, 2)
+  stockRate30         Float?
+  stockRate60         Float?
+  stockRate90         Float?
+  sellerId            String?
+  fbaFees             Decimal? @db.Decimal(12, 2)
+  packOf              Int?
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 

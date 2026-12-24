@@ -54,9 +54,6 @@ export const ACTIVITY_LABELS: Record<ActivityType, string> = {
 
 // Allowed look-back windows (days) for the Amazon product metrics.
 export const BSR_DAYS = [30, 90, 180];
-export const PRICE_DAYS = [30, 90, 180];
-export const STOCK_RATE_DAYS = [90, 180];
-export const DOMINANT_SELLER_DAYS = [90, 180];
 
 export const PURCHASE_UNITS = ["Units", "Packs", "Cases", "Boxes", "Cartons", "Dozens", "Pallets", "Kg", "Lbs"];
 
