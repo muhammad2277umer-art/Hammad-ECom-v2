@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { queueEnrichment } from "@/lib/enrichment/enricher";
 import { mainWebsite, syncContactsWithForm } from "@/lib/enrichment/sync";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import type { ActivityType, Marketplace, MailProvider, VendorType } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { AUTH_COOKIE, SESSION_DAYS, sessionToken } from "@/lib/auth";
@@ -174,11 +174,23 @@ function lines(form: FormData, key: string, lower = false) {
     .filter(Boolean);
 }
 
+// Friendly names for number boxes, used in error messages.
+const NUMBER_LABELS: Record<string, string> = {
+  reviews: "Reviews", rating: "Rating", bsr: "BSR", monthlySales: "Monthly sales", fbaFees: "FBA fees", packOf: "Pack of",
+  lengthIn: "Length", widthIn: "Width", heightIn: "Height", dominantSellerPct: "DSR", forecastPurchase: "Forecast purchase",
+  price30: "Price (30 days)", price60: "Price (60 days)", price90: "Price (90 days)",
+  stockRate30: "AMZ stock rate (30 days)", stockRate60: "AMZ stock rate (60 days)", stockRate90: "AMZ stock rate (90 days)",
+};
+
+// Reads numbers the way they are copied from Amazon and research tools:
+// "1,234", "$12.99", "45%", "2.5K", "1.2M", "1,234 ratings", "4.5 out of 5".
 function num(form: FormData, key: string) {
   const v = str(form, key);
   if (v === null) return null;
-  const n = Number(v.replace(/[,%$\s]/g, ""));
-  if (Number.isNaN(n)) throw new Error(`${key} must be a number.`);
+  const m = v.replace(/,/g, "").match(/(-?\d*\.?\d+)\s*([km](?![a-z]))?/i);
+  const mult = m?.[2] ? (m[2].toLowerCase() === "k" ? 1_000 : 1_000_000) : 1;
+  const n = m ? Number(m[1]) * mult : NaN;
+  if (Number.isNaN(n)) throw new Error(`${NUMBER_LABELS[key] ?? key} must be a number (you entered "${v}").`);
   return n;
 }
 
@@ -441,62 +453,79 @@ async function productVendor(v: Viewer, vendorId: string) {
   return vendor;
 }
 
-export async function saveProduct(form: FormData) {
+// Checks and saves the product form. Returns the page to go to next.
+async function storeProduct(form: FormData): Promise<string> {
   const vendorId = str(form, "vendorId");
   const id = str(form, "id");
   const returnTo = back(form, vendorId ? `/vendors/${vendorId}?tab=products` : "/products");
   // Adding from the Products page opens the new product.
   const fromProductsPage = returnTo.startsWith("/products/new");
-  let target = returnTo;
-  return run(returnTo, async () => {
-    if (!vendorId) throw new Error("Choose the vendor that sells this product.");
-    const v = await viewer();
-    await productVendor(v, vendorId);
-    const existing = id ? await db.product.findUniqueOrThrow({ where: { id } }) : null;
-    if (existing) await productVendor(v, existing.vendorId);
-    const asin = str(form, "asin")?.toUpperCase();
-    if (!asin) throw new Error("ASIN is required.");
-    const aPlus = str(form, "aPlus");
-    const data = {
-      asin,
-      subNiche: str(form, "subNiche"),
-      bsr: int(form, "bsr"),
-      bsrDays: days(form, "bsrDays", BSR_DAYS),
-      lengthIn: num(form, "lengthIn"),
-      widthIn: num(form, "widthIn"),
-      heightIn: num(form, "heightIn"),
-      price30: num(form, "price30"),
-      price60: num(form, "price60"),
-      price90: num(form, "price90"),
-      stockRate30: num(form, "stockRate30"),
-      stockRate60: num(form, "stockRate60"),
-      stockRate90: num(form, "stockRate90"),
-      monthlySales: int(form, "monthlySales"),
-      fbaFees: num(form, "fbaFees"),
-      sellerId: str(form, "sellerId"),
-      packOf: int(form, "packOf"),
-      // DSR has no window of its own any more.
-      dominantSellerPct: num(form, "dominantSellerPct"),
-      dominantSellerDays: null,
-      aPlus: aPlus === "yes" ? true : aPlus === "no" ? false : null,
-      reviews: int(form, "reviews"),
-      rating: num(form, "rating"),
-      marketplaceProfile: str(form, "marketplaceProfile"),
-      forecastPurchase: int(form, "forecastPurchase"),
-    };
-    if (data.rating !== null && (data.rating < 0 || data.rating > 5)) throw new Error("Rating must be between 0 and 5.");
-    // An older single price or stock rate measured over 30 or 90 days was shown
-    // in that window's box, so the box now holds it: clear the old copy.
-    const legacy = {
-      ...(existing && existing.priceDays !== 180 && { price: null, priceDays: null }),
-      ...(existing && existing.amazonStockRateDays !== 180 && { amazonStockRate: null, amazonStockRateDays: null }),
-    };
-    if (id) await db.product.update({ where: { id }, data: { ...data, ...legacy, vendorId } });
-    else {
-      const created = await db.product.create({ data: { ...data, vendorId } });
-      if (fromProductsPage) target = `/products/${created.id}`;
-    }
-  }, id ? "Product updated" : "Product added", () => target);
+  if (!vendorId) throw new Error("Choose the vendor that sells this product.");
+  const v = await viewer();
+  await productVendor(v, vendorId);
+  const existing = id ? await db.product.findUniqueOrThrow({ where: { id } }) : null;
+  if (existing) await productVendor(v, existing.vendorId);
+  const asin = str(form, "asin")?.toUpperCase();
+  if (!asin) throw new Error("ASIN is required.");
+  const aPlus = str(form, "aPlus");
+  const data = {
+    asin,
+    subNiche: str(form, "subNiche"),
+    bsr: int(form, "bsr"),
+    bsrDays: days(form, "bsrDays", BSR_DAYS),
+    lengthIn: num(form, "lengthIn"),
+    widthIn: num(form, "widthIn"),
+    heightIn: num(form, "heightIn"),
+    price30: num(form, "price30"),
+    price60: num(form, "price60"),
+    price90: num(form, "price90"),
+    stockRate30: num(form, "stockRate30"),
+    stockRate60: num(form, "stockRate60"),
+    stockRate90: num(form, "stockRate90"),
+    monthlySales: int(form, "monthlySales"),
+    fbaFees: num(form, "fbaFees"),
+    sellerId: str(form, "sellerId"),
+    packOf: int(form, "packOf"),
+    // DSR has no window of its own any more.
+    dominantSellerPct: num(form, "dominantSellerPct"),
+    dominantSellerDays: null,
+    aPlus: aPlus === "yes" ? true : aPlus === "no" ? false : null,
+    reviews: int(form, "reviews"),
+    rating: num(form, "rating"),
+    marketplaceProfile: str(form, "marketplaceProfile"),
+    forecastPurchase: int(form, "forecastPurchase"),
+  };
+  if (data.rating !== null && (data.rating < 0 || data.rating > 5)) throw new Error("Rating must be between 0 and 5.");
+  // An older single price or stock rate measured over 30 or 90 days was shown
+  // in that window's box, so the box now holds it: clear the old copy.
+  const legacy = {
+    ...(existing && existing.priceDays !== 180 && { price: null, priceDays: null }),
+    ...(existing && existing.amazonStockRateDays !== 180 && { amazonStockRate: null, amazonStockRateDays: null }),
+  };
+  if (id) await db.product.update({ where: { id }, data: { ...data, ...legacy, vendorId } });
+  else {
+    const created = await db.product.create({ data: { ...data, vendorId } });
+    if (fromProductsPage) return `/products/${created.id}`;
+  }
+  return returnTo;
+}
+
+export type ProductFormState = { error: string; values: Record<string, string> } | null;
+
+// Used by the product form: on a problem it returns the error together with
+// everything that was typed, so the form shows it again instead of emptying.
+export async function saveProductForm(_prev: ProductFormState, form: FormData): Promise<ProductFormState> {
+  let target: string;
+  try {
+    target = await storeProduct(form);
+  } catch (err) {
+    unstable_rethrow(err); // let a sign-in redirect through
+    const values: Record<string, string> = {};
+    form.forEach((v, k) => { if (typeof v === "string" && !k.startsWith("$")) values[k] = v; });
+    return { error: err instanceof Error ? err.message : String(err), values };
+  }
+  revalidatePath("/", "layout");
+  redirect(withParam(target, "msg", str(form, "id") ? "Product updated" : "Product added"));
 }
 
 export async function deleteProduct(form: FormData) {
