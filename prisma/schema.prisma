@@ -170,6 +170,11 @@ model Vendor {
   products            Product[]
   activities          Activity[]
   purchaseItems       PurchaseItem[]
+  huntIdeas           HuntIdea[]
+  // AI fit check: 0-100 and why. A suggestion only; people decide.
+  fitScore            Int?
+  fitReason           String?
+  fitScoredAt         DateTime?
 
   @@index([clientId])
   @@index([status])
@@ -447,6 +452,7 @@ model User {
   reviewedDrafts    OutreachDraft[]
   createdMessages   OutreachMessage[]
   handledReplies    OutreachReply[]
+  huntIdeas         HuntIdea[]
 }
 
 model VendorContact {
@@ -588,4 +594,33 @@ model AiUsage {
 
   @@index([purpose])
   @@index([createdAt])
+}
+
+enum HuntIdeaStatus {
+  NEW
+  ADDED
+  DISMISSED
+}
+
+// A vendor the AI hunter suggested. It becomes a real vendor only when a hunter adds it.
+model HuntIdea {
+  id             String         @id @default(cuid())
+  search         String
+  name           String
+  type           VendorType     @default(BRAND)
+  website        String?
+  domain         String?
+  country        String?
+  reason         String?
+  marketplaces   Marketplace[]  @default([])
+  // The website loaded and names the vendor.
+  websiteChecked Boolean        @default(false)
+  status         HuntIdeaStatus @default(NEW)
+  vendorId       String?
+  vendor         Vendor?        @relation(fields: [vendorId], references: [id], onDelete: SetNull)
+  createdById    String?
+  createdBy      User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime       @default(now())
+
+  @@index([createdById, status])
 }

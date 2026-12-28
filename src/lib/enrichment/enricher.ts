@@ -1,4 +1,5 @@
 import type { Confidence, Prisma, VendorContact } from "@prisma/client";
+import { readContactsWithAi } from "@/lib/ai/contact-reader";
 import { canWriteAutomatically, writeDrafts } from "@/lib/ai/draft-writer";
 import { db } from "@/lib/db";
 import { bestEmail, nameAppearsIn, nameKey } from "@/lib/outreach/contacts";
@@ -99,6 +100,17 @@ export async function enrich(vendorId: string, deadline = Date.now() + 240_000, 
     for (const phone of found.phones) await run.addContact("PHONE", phone, "WEBSITE", page.url);
     if (page.kind === "about" && !aboutText) aboutText = mainText(page.html).slice(0, ABOUT_TEXT_LIMIT) || null;
     linksPerPage.push(found.socialLinks);
+  }
+
+  // No real email on the pages: the AI reads them once more for addresses written oddly.
+  if (pages.length > 0 && !run.emails().some((e) => e.source !== "GUESSED") && Date.now() < deadline - 60_000) {
+    try {
+      const ai = await readContactsWithAi(v.name, pages, v.id);
+      for (const e of ai.emails) await run.addContact("EMAIL", e.value, "WEBSITE", e.url);
+      for (const p of ai.phones) await run.addContact("PHONE", p.value, "WEBSITE", p.url);
+    } catch (err) {
+      console.error(`AI contact reading for vendor ${v.id} failed`, err);
+    }
   }
 
   const socials = mergeSocials(v.socials, pickSocialLinks(v.name, v.domain, linksPerPage));

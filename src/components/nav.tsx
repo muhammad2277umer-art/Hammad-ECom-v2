@@ -12,6 +12,7 @@ const ICONS = {
   shield: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3zM8.5 12l2.5 2.5 4.5-5",
   briefcase: "M3.5 7.5h17v12h-17zM9 7.5V5h6v2.5M3.5 12.5h17",
   tag: "M3.5 3.5h7.5l9.5 9.5-7.5 7.5-9.5-9.5V3.5zM7.75 7.75h.01",
+  spark: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3zM18.5 15.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7.7-2z",
   users: "M15.5 19.5v-1a4 4 0 00-4-4h-5a4 4 0 00-4 4v1M9 11a3 3 0 100-6 3 3 0 000 6zM21.5 19.5v-1a4 4 0 00-3-3.87M15.5 5.13a3 3 0 010 5.75",
 } as const;
 
@@ -31,6 +32,7 @@ const groups: { label: string; items: Item[] }[] = [
     items: [
       { href: "/", label: "Dashboard", icon: "home" },
       { href: "/vendors", label: "Vendors", icon: "store" },
+      { href: "/hunt", label: "AI hunt", icon: "spark", roles: ["ADMIN", "MANAGER", "HUNTER"] },
       { href: "/products", label: "Products", icon: "cube", roles: ["ADMIN", "MANAGER", "HUNTER"] },
       { href: "/clients", label: "Clients", icon: "briefcase", roles: ["ADMIN", "MANAGER", "RESEARCHER", "AGENT"] },
       { href: "/categories", label: "Categories", icon: "tag", roles: ["ADMIN", "MANAGER", "RESEARCHER", "AGENT"] },
