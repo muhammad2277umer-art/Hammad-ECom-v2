@@ -24,6 +24,9 @@ import {
   fmtDateTime, input, money, numFmt, one, type SearchParams,
 } from "@/components/ui";
 import { SubmitButton } from "@/components/submit-button";
+import { FitBadge } from "@/components/fit-badge";
+import { scoreFit } from "@/app/vendor-actions";
+import { isAiConfigured } from "@/lib/ai/deepseek";
 
 export const dynamic = "force-dynamic";
 // "Write AI drafts" keeps working after the page answers; hot brands can take a few minutes.
@@ -166,6 +169,29 @@ export default async function VendorPage({ params, searchParams }: { params: Pro
         }
       />
       <Flash msg={one(sp.msg)} error={one(sp.error)} />
+
+      {isAiConfigured() && (
+        <Card className="mb-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+                AI fit <FitBadge score={vendor.fitScore} />
+                {vendor.fitScoredAt && <span className="text-xs font-normal text-slate-400">checked {fmtDateTime(vendor.fitScoredAt)}</span>}
+              </div>
+              {vendor.fitReason ? (
+                <p className="mt-1 whitespace-pre-line text-sm text-slate-600">{vendor.fitReason}</p>
+              ) : (
+                <p className="mt-1 text-sm text-slate-500">Not checked yet. The AI rates how good this vendor is to buy from, using what the CRM holds. It is a suggestion; you decide.</p>
+              )}
+            </div>
+            <form action={scoreFit}>
+              <Hidden name="vendorId" value={vendor.id} />
+              <Hidden name="returnTo" value={here(tab)} />
+              <SubmitButton className={btnSecondary} pendingText="Checking…">{vendor.fitScoredAt ? "Check again" : "Check fit with AI"}</SubmitButton>
+            </form>
+          </div>
+        </Card>
+      )}
 
       {outreach && <Card className="mb-6">
         <div className="flex flex-wrap items-start gap-2">

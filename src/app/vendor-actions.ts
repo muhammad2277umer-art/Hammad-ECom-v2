@@ -3,6 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { queueDrafts } from "@/lib/ai/draft-queue";
 import { isAiConfigured } from "@/lib/ai/deepseek";
+import { scoreVendorFit } from "@/lib/ai/fit-scorer";
+import { vendorFor } from "@/lib/access";
 import { db } from "@/lib/db";
 import { queueEnrichment } from "@/lib/enrichment/enricher";
 import { back, runAction, str } from "@/lib/form";
@@ -57,3 +59,35 @@ export async function writeDraftsForReady(form: FormData) {
 }
 
 const readyWithoutDrafts = { tier: { not: null }, enrichmentStatus: "READY", outreachStatus: "NOT_CONTACTED", drafts: { none: {} } } as const;
+
+// AI fit check for one vendor, by anyone who can open it.
+export async function scoreFit(form: FormData) {
+  const vendorId = str(form, "vendorId")!;
+  return runAction(back(form, `/vendors/${vendorId}`), async () => {
+    const v = await requireRole("ADMIN", "MANAGER", "HUNTER", "RESEARCHER", "AGENT");
+    await vendorFor(v, vendorId);
+    if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
+    const score = await scoreVendorFit(vendorId);
+    revalidatePath(`/vendors/${vendorId}`);
+    return `AI fit score: ${score} out of 100.`;
+  });
+}
+
+const FIT_BATCH = 25;
+
+// AI fit check for the next vendors never scored, five at a time.
+export async function scoreFitForUnscored(form: FormData) {
+  return runAction(back(form, "/vendors"), async () => {
+    await requireRole("ADMIN", "MANAGER");
+    if (!isAiConfigured()) throw new Error("The DeepSeek API key is not set (DEEPSEEK_API_KEY).");
+    const ids = (await db.vendor.findMany({ where: { fitScoredAt: null, status: { not: "REJECTED" } }, orderBy: { createdAt: "desc" }, take: FIT_BATCH, select: { id: true } })).map((x) => x.id);
+    let done = 0;
+    for (let i = 0; i < ids.length; i += 5) {
+      const r = await Promise.allSettled(ids.slice(i, i + 5).map((id) => scoreVendorFit(id)));
+      done += r.filter((x) => x.status === "fulfilled").length;
+    }
+    revalidatePath("/vendors");
+    const left = await db.vendor.count({ where: { fitScoredAt: null, status: { not: "REJECTED" } } });
+    return `AI fit scores added for ${plural(done, "vendor")}.${left ? ` ${plural(left, "vendor")} still unscored; press again for the next ${FIT_BATCH}.` : ""}`;
+  });
+}

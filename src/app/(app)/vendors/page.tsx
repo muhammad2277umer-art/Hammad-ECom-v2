@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { writeDraft, writeFollowUp } from "@/app/actions";
-import { findContactsForNew, writeDraftsForReady } from "@/app/vendor-actions";
+import { findContactsForNew, scoreFitForUnscored, writeDraftsForReady } from "@/app/vendor-actions";
+import { isAiConfigured } from "@/lib/ai/deepseek";
+import { FitBadge } from "@/components/fit-badge";
 import { OutreachStatusBadge } from "@/components/vendor-outreach";
 import { countryLabel } from "@/lib/outreach/countries";
 import { OUTREACH_STATUS_LABELS } from "@/lib/outreach/status";
@@ -14,6 +16,8 @@ import { Flash, PageHeader, StatusBadge, btnPrimary, btnSecondary, fmtDate, inpu
 import { SubmitButton } from "@/components/submit-button";
 
 export const dynamic = "force-dynamic";
+// "AI fit scores" waits for up to 25 AI answers.
+export const maxDuration = 300;
 
 const PAGE_SIZE = 50;
 
@@ -84,6 +88,12 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
               <form action={writeDraftsForReady}>
                 <input type="hidden" name="returnTo" value={returnTo} />
                 <SubmitButton className={btnSecondary} pendingText="Starting…">Write AI drafts for {readyNoDrafts} ready</SubmitButton>
+              </form>
+            )}
+            {lead && isAiConfigured() && (
+              <form action={scoreFitForUnscored}>
+                <input type="hidden" name="returnTo" value={returnTo} />
+                <SubmitButton className={btnSecondary} pendingText="Scoring… up to 2 minutes">AI fit scores</SubmitButton>
               </form>
             )}
             {lead && (
@@ -166,6 +176,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
               <th className="px-3 py-2">Category</th>
               <th className="px-3 py-2">Client</th>
               <th className="px-3 py-2">Hunted by</th>
+              <th className="px-3 py-2">AI fit</th>
               <th className="px-3 py-2">Tier</th>
               <th className="px-3 py-2">Lead status</th>
               <th className="px-3 py-2">Outreach</th>
@@ -191,6 +202,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
                     {v.client ? <Link href={`/clients/${v.client.id}`} className="hover:underline">{v.client.name}</Link> : <span className="text-slate-400">Not linked</span>}
                   </td>
                   <td className="px-3 py-2">{v.huntedBy?.name ?? <span className="text-slate-400">-</span>}</td>
+                  <td className="px-3 py-2"><FitBadge score={v.fitScore} title={v.fitReason} /></td>
                   <td className="px-3 py-2">{v.tier ? TIER_LABELS[v.tier] : <span className="text-slate-400">-</span>}</td>
                   <td className="px-3 py-2"><StatusBadge status={v.status} /></td>
                   <td className="px-3 py-2"><OutreachStatusBadge status={v.outreachStatus} /></td>
@@ -229,7 +241,7 @@ export default async function VendorsPage({ searchParams }: { searchParams: Sear
             })}
             {vendors.length === 0 && (
               <tr>
-                <td colSpan={12} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={13} className="px-3 py-8 text-center text-slate-500">
                   No {VENDOR_PLURAL[type].toLowerCase()} here yet.{" "}
                   {can.hunt(viewer) && <Link href={`/vendors/new?type=${type}`} className="text-indigo-600 hover:underline">Add one</Link>}
                 </td>
